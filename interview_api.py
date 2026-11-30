@@ -1,0 +1,347 @@
+"""Vue 前端使用的本地 HTTP API，面试会话只保存在当前 Python 进程。"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+from typing import Annotated, Iterator, Literal
+from urllib.parse import quote, urlsplit, urlunsplit
+from uuid import UUID
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import UUID4, BaseModel, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
+
+from agent import intent, prompts
+from agent.config import PROVIDERS, load_config
+from agent.llm import (
+    DEFAULT_FREQUENCY_PENALTY,
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_PRESENCE_PENALTY,
+    DEFAULT_TEMPERATURE,
+    LLMClient,
+)
+from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
+from agent.state import AGENT_LABELS, Phase
+from agent.telemetry import CountingChat, InstrumentedTools, Recorder
+from agent.tools import ToolProvider, open_tools
+from mcp_server import toolkit
+from mcp_server.document import MAX_BYTES, DocumentError
+from mcp_server.interview_server import mcp
+from mcp_server.question_bank import INDUSTRY_KEYWORDS, industries_in_bank, load_bank
+
+DIST = Path(__file__).resolve().parent / "frontend" / "dist"
+SESSION_TTL = 60 * 60
+MAX_SESSIONS = 64
+SourceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_BYTES)]
+PROMPT_NAMES = (
+    "RESUME_ANALYST", "JD_ANALYST", "INTERVIEWER_CONTEXT", "INTERVIEWER_SCORE_RULES",
+    "INTERVIEWER_QUESTION_RULES", "CROSS_EXAM", "EVALUATOR", "REPORT_WRITER",
+)
+
+
+class StartBody(BaseModel):
+    resume: SourceText
+    jd: SourceText
+    role: str = Field(default="", max_length=100)
+    industry: str = Field(default="自动", max_length=30)
+
+
+class RevisionBody(BaseModel):
+    revision: int = Field(ge=0)
+
+
+class AnswerBody(RevisionBody):
+    answer: str = Field(max_length=MAX_BYTES)
+
+
+@dataclass
+class Entry:
+    lock: Lock = field(default_factory=Lock)
+    touched: float = field(default_factory=monotonic)
+    recorder: Recorder = field(default_factory=Recorder)
+    session: InterviewSession | None = None
+    orchestrator: Orchestrator | None = None
+    client: LLMClient | None = None
+    tools: ToolProvider | None = None
+    revision: int = 0
+
+    def close(self) -> None:
+        if self.orchestrator is not None:
+            self.orchestrator.close()
+        if self.client is not None:
+            self.client.close()
+
+
+class Interviews:
+    def __init__(self) -> None:
+        self.entries: dict[UUID, Entry] = {}
+        self.lock = Lock()
+
+    @contextmanager
+    def use(self, key: UUID, *, create: bool = False) -> Iterator[Entry]:
+        with self.lock:
+            expired = [
+                identifier for identifier, entry in self.entries.items()
+                if not entry.lock.locked() and monotonic() - entry.touched >= SESSION_TTL
+            ]
+            for identifier in expired:
+                self.entries.pop(identifier).close()
+
+            entry = self.entries.get(key)
+            if entry is None:
+                if not create:
+                    raise HTTPException(404, "面试会话已结束或过期，请重新开始。")
+                if len(self.entries) >= MAX_SESSIONS:
+                    raise HTTPException(503, "当前会话数已达上限，请稍后再试。")
+                entry = self.entries[key] = Entry()
+            if not entry.lock.acquire(blocking=False):
+                raise HTTPException(409, "当前面试仍在处理上一请求，请稍候。")
+        try:
+            yield entry
+        finally:
+            entry.touched = monotonic()
+            entry.lock.release()
+
+    def remove(self, key: UUID) -> None:
+        # 调用方已持有该会话的锁。
+        with self.lock:
+            entry = self.entries.pop(key)
+        entry.close()
+
+    def close(self) -> None:
+        with self.lock:
+            for entry in self.entries.values():
+                entry.close()
+            self.entries.clear()
+
+
+def current_session(entry: Entry) -> InterviewSession:
+    if entry.session is None:
+        raise HTTPException(404, "面试尚未开始，请回到录入页。")
+    return entry.session
+
+
+def check_revision(entry: Entry, revision: int) -> None:
+    if entry.revision != revision:
+        raise HTTPException(409, "面试进度已更新，请刷新会话后继续。")
+
+
+def public_error(message: str) -> str:
+    if not message:
+        return ""
+    if message.startswith("大模型鉴权失败"):
+        return "大模型鉴权失败，请检查服务端的 API Key 和账户额度。"
+    if message.startswith("大模型响应超时"):
+        return "大模型响应超时，请稍后重试。"
+    if "没有拿到题目" in message or message == "面试官没有给出问题，请重试":
+        return "面试官暂时没有给出下一题，请重试。"
+    return "面试处理失败，请稍后重试。"
+
+
+def snapshot(entry: Entry) -> dict:
+    session = current_session(entry)
+    report = None
+    if session.finished:
+        report = {name: value for name, value in session.report_data.items() if name != "turns"}
+    partial = toolkit.aggregate_scores(session.turn_records(), session.weights()) if session.turns else {}
+    return {
+        "phase": session.phase.value,
+        "revision": entry.revision,
+        "role": session.role_title,
+        "industry": session.industry,
+        "question_index": session.slot_index,
+        "total_questions": len(session.plan.slots) if session.plan else 0,
+        "current_agent": session.current_agent,
+        "question": session.current_question.model_dump() if session.current_question else None,
+        "is_followup": session.followup_used,
+        "radar": session.radar,
+        "gaps": session.gaps,
+        "profile": session.profile.model_dump() if session.profile else None,
+        "turns": [
+            {**turn.model_dump(), "competency": pair["competency"]}
+            for turn, pair in zip(session.turns, session.qa_pairs, strict=True)
+        ],
+        "partial_score": partial.get("overall_score"),
+        "report": report,
+        "has_narrative": bool(session.narrative),
+        "error": public_error(session.error),
+        "metrics": entry.recorder.summary(),
+        "logs": [
+            {**event, "message": event["message"].split(" -> ", 1)[0]}
+            if event["kind"] == "tool" else dict(event)
+            for event in entry.recorder.events
+        ],
+    }
+
+
+def create_app() -> FastAPI:
+    interviews = Interviews()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        interviews.close()
+
+    application = FastAPI(title="面面俱到 API", lifespan=lifespan)
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_input(_request: Request, _error: RequestValidationError):
+        return JSONResponse({"detail": "请求参数无效，请检查输入内容及长度。"}, status_code=422)
+
+    @application.middleware("http")
+    async def prevent_api_cache(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @application.get("/api/config")
+    async def settings():
+        config = load_config()
+        endpoint = urlsplit(config.base_url) if config.base_url else None
+        base_url = (
+            urlunsplit((endpoint.scheme, endpoint.netloc.rsplit("@", 1)[-1], endpoint.path, "", ""))
+            if endpoint is not None else ""
+        )
+        if config.api_key:
+            base_url = base_url.replace(config.api_key, "•••")
+        provider = next((name for name, preset in PROVIDERS.items() if preset["base_url"] == base_url), "自定义")
+        return {
+            "configured": config.configured,
+            "provider": provider,
+            "model": config.model.replace(config.api_key, "•••") if config.api_key else config.model,
+            "base_url": base_url,
+            "use_mcp": config.use_mcp,
+            "tool_count": len(await mcp.list_tools()),
+            "temperature": DEFAULT_TEMPERATURE,
+            "max_tokens": DEFAULT_MAX_TOKENS,
+            "frequency_penalty": DEFAULT_FREQUENCY_PENALTY,
+            "presence_penalty": DEFAULT_PRESENCE_PENALTY,
+            "interview": asdict(InterviewConfig()),
+            "agents": AGENT_LABELS,
+            "industry_keywords": INDUSTRY_KEYWORDS,
+            "prompts": {name: getattr(prompts, name) for name in PROMPT_NAMES},
+        }
+
+    @application.get("/api/questions")
+    def questions():
+        return {"questions": load_bank(), "industries": industries_in_bank()}
+
+    @application.post("/api/documents/extract")
+    async def extract_document(
+        request: Request,
+        filename: Annotated[str, Query(min_length=1, max_length=255)],
+    ):
+        if request.headers.get("content-type", "").split(";", 1)[0] != "application/octet-stream":
+            raise HTTPException(415, "请以文件二进制上传。")
+        buffer = bytearray()
+        async for chunk in request.stream():
+            if len(buffer) + len(chunk) > MAX_BYTES:
+                raise HTTPException(413, "文件不能超过 10 MB。")
+            buffer.extend(chunk)
+        try:
+            return await run_in_threadpool(toolkit.extract_document_text, filename, bytes(buffer))
+        except DocumentError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @application.put("/api/interviews/{interview_id}")
+    def start(interview_id: UUID4, body: StartBody):
+        with interviews.use(interview_id, create=True) as entry:
+            if entry.session is not None:
+                return snapshot(entry)
+            try:
+                if body.industry not in {"自动", "通用", *industries_in_bank()}:
+                    raise HTTPException(422, "请选择题库中的目标行业。")
+                config = load_config()
+                if not config.configured:
+                    raise HTTPException(503, "请在项目根目录的 .env 填写 OPENAI_API_KEY，再重启 Python 服务。")
+                entry.client = LLMClient(config)
+                entry.tools = InstrumentedTools(open_tools(config), entry.recorder)
+                entry.orchestrator = Orchestrator(
+                    CountingChat(entry.client, entry.recorder),
+                    entry.tools,
+                    InterviewConfig(industry=body.industry),
+                )
+                entry.session = entry.orchestrator.start(body.resume, body.jd, body.role)
+                if entry.session.phase == Phase.IDLE:
+                    raise HTTPException(502, public_error(entry.session.error))
+            except HTTPException:
+                interviews.remove(interview_id)
+                raise
+            except Exception as exc:
+                interviews.remove(interview_id)
+                raise HTTPException(502, "无法启动面试，请检查模型与工具配置。") from exc
+            return snapshot(entry)
+
+    @application.get("/api/interviews/{interview_id}")
+    def get_interview(interview_id: UUID4):
+        with interviews.use(interview_id) as entry:
+            return snapshot(entry)
+
+    @application.post("/api/interviews/{interview_id}/answers")
+    def answer(interview_id: UUID4, body: AnswerBody):
+        with interviews.use(interview_id) as entry:
+            session = current_session(entry)
+            check_revision(entry, body.revision)
+            if session.phase != Phase.INTERVIEW or session.current_question is None:
+                raise HTTPException(409, "当前没有待回答的问题，请查看面试进度。")
+            verdict = intent.check_answer(body.answer, min_chars=intent.MIN_ANSWER_CHARS)
+            if not verdict.valid:
+                raise HTTPException(422, verdict.message)
+            assert entry.orchestrator is not None
+            entry.orchestrator.answer(session, body.answer)
+            entry.revision += 1
+            return snapshot(entry)
+
+    @application.post("/api/interviews/{interview_id}/retry")
+    def retry(interview_id: UUID4, body: RevisionBody):
+        with interviews.use(interview_id) as entry:
+            session = current_session(entry)
+            check_revision(entry, body.revision)
+            if not session.error or session.current_question is not None:
+                raise HTTPException(409, "该阶段无需重试，请继续当前操作。")
+            assert entry.orchestrator is not None
+            entry.orchestrator.retry(session)
+            entry.revision += 1
+            return snapshot(entry)
+
+    @application.get("/api/interviews/{interview_id}/report/{format}")
+    def download_report(interview_id: UUID4, format: Literal["md", "pdf"]):
+        with interviews.use(interview_id) as entry:
+            session = current_session(entry)
+            if not session.finished:
+                raise HTTPException(409, "面试复盘尚未生成。")
+            assert entry.tools is not None
+            try:
+                if format == "pdf":
+                    content = entry.tools.render_report_pdf(session.report_data)
+                    media_type = "application/pdf"
+                else:
+                    content = entry.tools.render_report_md(session.report_data).encode("utf-8")
+                    media_type = "text/markdown"
+            except Exception as exc:
+                raise HTTPException(502, "报告导出失败，请稍后重试。") from exc
+            filename = quote(f"面试复盘报告.{format}")
+            return Response(content, media_type=media_type, headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            })
+
+    @application.delete("/api/interviews/{interview_id}", status_code=204)
+    def end_interview(interview_id: UUID4):
+        with interviews.use(interview_id):
+            interviews.remove(interview_id)
+        return Response(status_code=204)
+
+    if (DIST / "index.html").is_file():
+        application.mount("/", StaticFiles(directory=DIST, html=True), name="vue")
+    return application
+
+
+app = create_app()

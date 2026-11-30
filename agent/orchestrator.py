@@ -144,7 +144,12 @@ class Orchestrator:
         self._config = config or InterviewConfig()
         # 预取线程常驻：用户读题、打字期间在后台跑出题调用，提交时结果已就绪。
         self._prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prefetch")
-        atexit.register(self._prefetch_pool.shutdown, wait=False, cancel_futures=True)
+        atexit.register(self.close)
+
+    def close(self) -> None:
+        """释放已结束会话的预取线程。"""
+        atexit.unregister(self.close)
+        self._prefetch_pool.shutdown(wait=False, cancel_futures=True)
 
     # ---------- 入口 ----------
 
@@ -322,7 +327,7 @@ class Orchestrator:
         """上次出题或复盘失败后，从当前阶段重试一次，避免用户只能重开面试。"""
         session.error = ""
         try:
-            if session.phase in {Phase.REPORT, Phase.DONE}:
+            if session.phase in {Phase.EVALUATE, Phase.REPORT, Phase.DONE}:
                 self._evaluate_and_report(session)
             elif session.phase == Phase.CROSS_EXAM:
                 self._finish(session)
@@ -331,6 +336,8 @@ class Orchestrator:
                     self._ask_next_question(session)
                 if session.current_question is None:
                     session.error = "仍然没有拿到题目，请稍后再试或重新开始面试"
+                else:
+                    self.prefetch_next_question(session)
         except Exception as exc:
             session.error = _friendly_error(exc)
         return session

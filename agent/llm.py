@@ -46,6 +46,9 @@ class LLMClient:
             base_url=config.base_url, api_key=config.api_key, timeout=timeout
         )
 
+    def close(self) -> None:
+        self._client.close()
+
     def chat_json(
         self,
         messages: list[dict[str, Any]],
