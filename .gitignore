@@ -12,6 +12,7 @@ venv/
 # ---- 作业原始材料 ----
 作业要求.txt
 CLAUDE.md
+AGENTS.md
 
 # ---- 导出的面试报告 ----
 workspace/*
