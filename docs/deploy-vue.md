@@ -31,8 +31,8 @@ Streamlit 侧已经提供入口页 `pages/2_Vue前端.py`，配置一个地址�
 | 方案 | 适用场景 | 成本 | 说明 |
 | --- | --- | --- | --- |
 | 本机双进程 | 开发、答辩现场 | 零 | `uvicorn` + `streamlit` 各起一个，Streamlit 默认嵌入 `127.0.0.1:8000` |
-| Render（推荐） | 需要公网地址 | 免费额度 | 仓库已带 `Dockerfile` 与 `render.yaml`，一键 Blueprint |
-| Hugging Face Spaces | 需要公网地址 | 免费 | 选 Docker SDK，端口改成 7860（见 §5） |
+| Render | 需要公网地址、能绑卡 | 免费额度 | 仓库已带 `Dockerfile` 与 `render.yaml`，一键 Blueprint |
+| Hugging Face Spaces（**无卡首选**） | 需要公网地址、不想绑卡 | 免费 | Docker SDK，仓库带模板与推送脚本，见 §5 |
 | 只部署 Streamlit | 只用主站 | 零 | Vue 页面不可用，属于预期行为 |
 
 > 不推荐把 Vue 的构建产物提交进仓库来「假装能显示」：没有后端时，开始面试、
@@ -63,7 +63,10 @@ npm.cmd --prefix frontend run build
 
 ---
 
-## 4. Render 部署（公网）
+## 4. Render 部署（公网，可能需要绑卡）
+
+> 如果注册或创建服务时要求绑定信用卡，不必勉强，直接跳到 §5 用 Hugging Face Spaces，
+> 功能完全一样且不需要绑卡。
 
 ### 4.1 创建服务
 
@@ -108,18 +111,71 @@ $env:VUE_APP_URL = "https://mockstar-interview.onrender.com"
 
 ---
 
-## 5. Hugging Face Spaces（备选）
+## 5. Hugging Face Spaces（不绑卡，推荐）
 
-1. 新建 Space，SDK 选 **Docker**；
-2. 把本仓库推到 Space 的仓库；
-3. Space 默认只暴露 7860 端口，在 Space 的 `README.md` 元数据里加：
+Hugging Face 注册只需邮箱，免费 CPU 实例不需要信用卡。Space 用 Docker SDK，
+直接复用仓库根目录的 `Dockerfile`；`deploy/huggingface/README.md` 已写好
+`sdk: docker` 与 `app_port: 8000` 元数据。
 
-   ```yaml
-   app_port: 8000
-   ```
+### 5.1 创建 Space
 
-4. 在 Space 的 Settings → Variables and secrets 里配置 `OPENAI_API_KEY` 等；
-5. 得到 `https://<user>-<space>.hf.space`，同样写进 Streamlit 的 `VUE_APP_URL`。
+1. 注册 / 登录 <https://huggingface.co>；
+2. 打开 <https://huggingface.co/new-space>；
+3. 填写：
+   - **Space name**：例如 `mockstar-interview`；
+   - **License**：随便选；
+   - **SDK**：**Docker**；
+   - **Hardware**：**CPU basic · 2 vCPU · 16 GB · FREE**；
+   - **Visibility**：Public（Private 也能用，但嵌入和分享更麻烦）；
+4. 点 **Create Space**。
+
+### 5.2 创建访问令牌
+
+打开 <https://huggingface.co/settings/tokens> → **New token** → 权限选 **Write** →
+复制 `hf_...` 开头的令牌（只显示一次）。
+
+### 5.3 推送代码
+
+在项目根目录执行（脚本只推送 git 已跟踪的内容，不会带上 `.env`、`.venv`、`node_modules`）：
+
+```powershell
+$env:HF_SPACE = "你的用户名/mockstar-interview"
+$env:HF_TOKEN = "hf_你的令牌"
+.\scripts\deploy_hf.ps1
+```
+
+脚本会用当前 `HEAD` 生成一份干净快照，把 `deploy/huggingface/README.md` 复制成
+Space 根目录的 `README.md`，然后强制推送到 Space 的 `main` 分支。Space 检测到推送后
+自动构建；以后每次部署重复执行即可。
+
+### 5.4 配置密钥
+
+Space 页面 → **Settings → Variables and secrets**：
+
+| 类型 | 名称 | 值 |
+| --- | --- | --- |
+| Secret | `OPENAI_API_KEY` | 你的模型 Key |
+| Variable | `OPENAI_BASE_URL` | `https://api.deepseek.com/v1` |
+| Variable | `OPENAI_MODEL` | `deepseek-chat` |
+| Variable | `USE_MCP` | `false` |
+
+保存后点 **Restart Space**。HF 的 Secret 会以环境变量形式注入容器，代码不需要改。
+
+### 5.5 验证与嵌入
+
+- Space 页面右上角 **App** 打开的就是 Vue 界面；
+- 也可以直接访问 `https://<用户名>-<space名>.hf.space`（具体地址以 Space 页面
+  「Embed this Space」给出的为准）；
+- 健康检查：`https://<地址>/api/config` 返回 JSON 且 `configured: true`；
+- 接口文档：`https://<地址>/docs`；
+- 最后把地址写进 Streamlit Secrets：
+
+  ```toml
+  VUE_APP_URL = "https://你的用户名-mockstar-interview.hf.space"
+  ```
+
+> 免费 Space 空闲一段时间后会休眠，首次访问需要等待启动；答辩前提前打开预热。
+> 会话仍只存在 Python 进程内，Space 重启后需要重新开始面试。
 
 ---
 
@@ -131,7 +187,9 @@ $env:VUE_APP_URL = "https://mockstar-interview.onrender.com"
 | 页面能开但一操作就报错 | 只托管了静态文件，没有 `/api` | 必须部署 `interview_api.py`，不能只放 `dist/` |
 | 提示「未配置模型 API Key」 | FastAPI 侧没读到 Key | 在部署平台配置 `OPENAI_API_KEY`，重启服务 |
 | 刷新后会话丢失 | 会话只在 Python 进程内（TTL 1 小时） | 预期行为；重启服务或超时后重新开始 |
-| 端口不对 / 健康检查失败 | Render 用 8000，HF 默认 7860 | 按 §5 设置 `app_port`，或改启动命令端口 |
+| 端口不对 / 健康检查失败 | 容器端口与平台不一致 | 本项目统一用 8000；HF 由 `deploy/huggingface/README.md` 的 `app_port: 8000` 指定 |
+| HF Space 构建失败 | 根目录 README 缺少 `sdk: docker` | 用 `scripts/deploy_hf.ps1` 推送，它会写入正确的 Space README |
+| HF 页面能开但没样式 | 前端未构建或被 `.dockerignore` 排除 | 检查 Docker 构建日志里 `vite build` 是否成功 |
 
 ---
 

@@ -67,7 +67,8 @@ Streamlit 界面（5 步向导）
 | `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
 | `Dockerfile` / `render.yaml` | Vue + FastAPI 的一体化镜像与 Render 部署模板，见 [部署说明](docs/deploy-vue.md) |
 | `tests/` | 单元测试与 golden 集成测试 |
-| `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
+| `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`、HF Space 部署脚本 `deploy_hf.ps1` |
+| `deploy/` | Hugging Face Space 的 README 模板（Docker SDK、`app_port: 8000`） |
 | `docs/` | 需求、设计、冲刺复盘、稳定性验证、原型接口约定 |
 | `workspace/` | 导出的面试报告（沙箱目录） |
 
@@ -193,7 +194,8 @@ docker run --rm -p 8000:8000 --env-file .env mockstar
 ```
 
 - Render：Dashboard → New → Blueprint → 选择本仓库，填 `OPENAI_API_KEY` 即可；
-- Hugging Face Spaces：选 Docker SDK，设 `app_port: 8000`；
+- Hugging Face Spaces（**不绑卡首选**）：选 Docker SDK，免费 CPU 即可；仓库提供
+  `deploy/huggingface/README.md` 与 `scripts/deploy_hf.ps1`，一条命令推送并自动构建；
 - 部署完成后把地址写入 Streamlit Secrets 的 `VUE_APP_URL`，主站侧边栏「Vue前端」会自动嵌入。
 
 完整步骤、验证清单与常见问题见 [Vue 版部署说明](docs/deploy-vue.md)。
