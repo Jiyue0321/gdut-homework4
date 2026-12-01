@@ -241,20 +241,64 @@ def progress(session) -> None:
     st.caption(f"面试进度 {done} / {total} 题" if total else "正在准备面试计划…")
 
 
+def _step_transcript_page(delta: int) -> None:
+    total = int(st.session_state.get("transcript_total", 1))
+    page = int(st.session_state.get("transcript_page", total - 1)) + delta
+    st.session_state["transcript_page"] = min(max(page, 0), max(total - 1, 0))
+
+
 def render_transcript(session) -> None:
-    """已答题目按原型样式回放，每题可展开看作答与评分依据。"""
-    if not session.turns:
+    """已答题目按原型样式回放：一次一题，可翻页查看，默认停在最新一题。"""
+    turns = session.turns
+    if not turns:
         st.markdown(components.hint("暂无作答记录。"), unsafe_allow_html=True)
         return
-    html = "".join(
+
+    total = len(turns)
+    # 新答完一题（turns 变长）时自动跳到最新一题；手动翻页则保持当前页。
+    if st.session_state.get("transcript_total") != total:
+        st.session_state["transcript_page"] = total - 1
+        st.session_state["transcript_total"] = total
+    page = int(st.session_state.get("transcript_page", total - 1))
+    page = min(max(page, 0), total - 1)
+
+    left, middle, right = st.columns([1, 2, 1], vertical_alignment="center")
+    with left:
+        st.button(
+            "上一题",
+            key="transcript_prev",
+            disabled=page <= 0,
+            on_click=_step_transcript_page,
+            args=(-1,),
+            width="stretch",
+        )
+    with right:
+        st.button(
+            "下一题",
+            key="transcript_next",
+            disabled=page >= total - 1,
+            on_click=_step_transcript_page,
+            args=(1,),
+            width="stretch",
+        )
+
+    with middle:
+        latest = "（最新）" if page == total - 1 else ""
+        st.markdown(
+            f'<div class="ms-hint" style="text-align:center">'
+            f"第 {page + 1} / {total} 题{latest}</div>",
+            unsafe_allow_html=True,
+        )
+
+    turn = turns[page]
+    st.markdown(
         components.turn_card(
             turn,
             session._competency_of(turn),
             AGENT_LABELS.get(turn.agent, turn.agent),
-        )
-        for turn in session.turns
+        ),
+        unsafe_allow_html=True,
     )
-    st.markdown(html, unsafe_allow_html=True)
 
 
 def interview_body(session, on_render=None) -> str | None:

@@ -235,6 +235,33 @@ def test_report_page_shows_cross_exam_and_improvements(app: AppTest):
     assert "## 行动清单" in markdown
 
 
+def test_answered_turns_are_paginated_one_at_a_time(app: AppTest):
+    app.text_area(key="resume_text").set_value(RESUME_TEXT)
+    app.text_area(key="jd_text").set_value(JD_TEXT)
+    app.run()
+    _button(app, "开始面试").click()
+    app.run()
+
+    for _ in range(2):
+        session = app.session_state["session"]
+        app.text_area(key=f"answer_input_{len(session.turns)}").set_value(
+            "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。"
+        )
+        _button(app, "提交回答").click()
+        app.run()
+
+    assert len(app.session_state["session"].turns) == 2
+    assert any("第 2 / 2 题" in m.value for m in app.markdown)
+
+    _button(app, "上一题").click()
+    app.run()
+    assert any("第 1 / 2 题" in m.value for m in app.markdown)
+
+    _button(app, "下一题").click()
+    app.run()
+    assert any("第 2 / 2 题" in m.value for m in app.markdown)
+
+
 def test_restart_button_returns_to_setup(app: AppTest):
     app.text_area(key="resume_text").set_value(RESUME_TEXT)
     app.text_area(key="jd_text").set_value(JD_TEXT)
