@@ -109,18 +109,18 @@ python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run�
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 ```
 
-当前 **197 passed / 1 deselected**，语句覆盖率 **87%**（`agent` / `mcp_server` / `ui` / `pages` / `app.py` / `interview_api.py`，
-共 2459 条语句，未覆盖 312 条）。
+当前 **205 passed / 1 deselected**，语句覆盖率 **86%**（`agent` / `mcp_server` / `ui` / `app.py`，
+共 2338 条语句，未覆盖 332 条）。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
-| `agent/orchestrator.py` | 94% | 状态机主路径与失败分支 |
+| `agent/orchestrator.py` | 93% | 状态机主路径与失败分支 |
 | `agent/telemetry.py` | 93% | 观测层：调用计数、耗时、失败标记与事件上限 |
 | `mcp_server/pdf_report.py` | 95% | 含字体未内嵌时的回退分支 |
 | `mcp_server/toolkit.py` | 94% | 缺口匹配、抽题、评分聚合 |
-| `ui/` | 81–90% | 页面渲染与下载按钮 |
-| `pages/` | 83% | 只读后台与 Vue 入口页；后台统计卡与表格渲染已覆盖，会话态概览分支未铺满 |
-| `interview_api.py` | 90% | Vue 的 HTTP 接口：会话生命周期、`revision` 冲突、重试与报告导出 |
+| `ui/` | 77–97% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
+| `ui/components.py` | 97% | 步骤条、统计卡、题卡、轮次卡等纯函数组件 |
+| `ui/admin.py` | 79% | 只读后台四个标签页；会话态概览分支未铺满 |
 | `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
 | `agent/voice.py` | 0% | 只有 Protocol 与 `NotImplementedError` 占位，无逻辑可测 |
 
@@ -157,7 +157,9 @@ OPENAI_MODEL = "deepseek-chat"
 
 | 学号 | 姓名 | 分工 |
 | --- | --- | --- |
-| - | - | - |
+| 3124004106 | 苏炜康 | 后端 / 部署 |
+| 3124004092 | 何锦烨 | 测试 / 工程化 |
+| 3124004087 | 陈浩良 | 前端 / 原型 / 博客 |
 
 ## 文档
 
@@ -165,7 +167,8 @@ OPENAI_MODEL = "deepseek-chat"
 | --- | --- |
 | [软件需求规格说明书](docs/requirements.md) | F1–F11 功能需求、N1–N8 非功能需求、验收标准与代码对应表 |
 | [Alpha 冲刺复盘](docs/alpha冲刺总结.md) | 现状盘点、现存问题、落地方案、冲刺目标、计划 vs 实际、后半段增量与博客素材 |
-| [成员分工与工作量](docs/alpha冲刺成员分工.md) | S1–S12 任务的交付物、人天与占比 |
+| [Beta Backlog](docs/backlog.md) | 冲刺中明确推迟的事项：持久化、性能、测试与仓库治理 |
+| [成员分工与工作量](docs/alpha冲刺成员分工.md) | S1–S13 任务的交付物、人天与占比 |
 | [云端稳定性验证记录](docs/stability-check.md) | 冷启动、MCP 路径、PDF 字体、完整流程的实测数据 |
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
 | [原型后台接口约定](docs/prototype-api.md) | 后台各页数据来源、Alpha 只读实现记录与 Beta 持久化 A 计划 |

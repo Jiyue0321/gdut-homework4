@@ -1,8 +1,8 @@
 # 软件需求规格说明书
 
 **项目名称**：面面俱到 · 模拟面试多智能体
-**文档版本**：V1.8
-**编写日期**：2026-11-04　**最近更新**：2026-11-24
+**文档版本**：V1.9
+**编写日期**：2026-11-04　**最近更新**：2026-12-01
 **所属课程**：软件工程
 **团队仓库**：https://github.com/Jiyue0321/gdut-homework4
 
@@ -80,6 +80,7 @@
 | 10 | 2026-11-04 | V1.7 | 依据 v1.6 验收测试报告修复 6 项缺陷：文档特殊字符与编码清洗（BUG-01）、大模型 JSON 容错与截断修复（BUG-02/04）、作答意图过滤（BUG-03）、长任务超时与重试兜底（BUG-05）、报告重复文本抑制（BUG-06）；新增需求 F11、N7、N8 | 苏炜康 |
 | 11 | 2026-11-04 | V1.7.1 | 修复同一亮点被反复出题的问题（BUG-07）：出题提示携带已问清单，并对近似重复的问题自动重出一次；补充 F6 验收标准 5、7 | 苏炜康 |
 | 12 | 2026-11-24 | V1.8 | Alpha 冲刺：接入 CI 与覆盖率（S3）；补充 N5 性能实测数据与未达标说明；文档版本号、日期与代码现状对齐 | 苏炜康 |
+| 13 | 2026-12-01 | V1.9 | Alpha 定稿：界面按原型重构为原生 Streamlit 三视图（`ui/theme.py`、`ui/components.py`、`ui/admin.py`），删除 Vue + FastAPI 并行界面；用例更新为 205 条、覆盖率基线 86%；补充界面层与观测层在 10.2 的代码对应关系 | 苏炜康 |
 
 ---
 
@@ -158,7 +159,7 @@
 | --- | --- |
 | 客户端 | Chrome / Edge 最新版（桌面浏览器），无需安装 |
 | 服务端 | Streamlit Cloud 免费实例；本地为 Windows 11 + Python 3.13.2 |
-| 依赖 | 见 `requirements.txt`：streamlit / openai / mcp / pydantic / plotly / python-dotenv / reportlab / pdfplumber / pytest |
+| 依赖 | 见 `requirements.txt`：streamlit / openai / mcp / pydantic / plotly / python-dotenv / reportlab / pdfplumber / pytest / pytest-cov |
 | 大模型 | 任意 OpenAI 兼容接口，默认 DeepSeek `deepseek-chat` |
 | 网络 | 需要访问大模型 API |
 
@@ -382,7 +383,7 @@
 - 界面流程使用 Streamlit `AppTest` 端到端验证。
 - **验收**：`pytest` 全绿，slow 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
-  （`.github/workflows/ci.yml`），覆盖率不低于基线 84%。
+  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **86%**（205 条用例，2338 条语句）。
 
 #### N5 性能
 
@@ -427,7 +428,9 @@
 
 ### 6.1 用户界面
 
-桌面浏览器访问 Streamlit 页面，无登录。页面分为「录入页」「面试进行页」「复盘报告页」三个状态。
+桌面浏览器访问 Streamlit 页面，无登录。顶部导航分为三个视图：「前台应用」「后台管理」
+「交互与规则说明」；前台按「录入页 → 面试进行页 → 复盘报告页」三个状态推进，
+后台为只读的数据概览、题库管理、系统配置与运行日志。
 
 ### 6.2 软件接口
 
@@ -540,10 +543,10 @@ class TTS(Protocol):
 > 源文件：`docs/diagrams/04a-class-orchestration.mmd`
 >
 > 读图要点：`Orchestrator` 依赖两个抽象——`ChatProvider`（大模型）与 `ToolProvider`（确定性工具），
-> 因此换模型或换 MCP/本地工具都不影响编排逻辑；五个智能体
+> 因此换模型或换 MCP/本地工具都不影响编排逻辑；五类无状态智能体
 > （`ResumeAnalyst` / `JDAnalyst` / `InterviewerAgent` / `Evaluator` / `ReportWriter`）
 > 用虚线（依赖）连向编排器，表示它们是被调用的无状态函数，彼此不通信。
-> 其中 `InterviewerAgent` 用同一个类承载 HR、技术、压力三种角色，角色差异由构造参数与提示词决定。
+> 其中 `InterviewerAgent` 用同一个模块承载 HR、技术、压力三种角色，角色差异由构造参数与提示词决定。
 
 #### 8.1.2 数据模型
 
@@ -571,7 +574,8 @@ class TTS(Protocol):
 | 模型层 | JSON 结构化输出与校验重试 | `agent/llm.py` |
 | 工具层 | 确定性工具与 MCP 客户端 | `agent/tools.py`、`agent/mcp_client.py` |
 | 工具服务 | 评分、题库、行业识别、报告渲染（Markdown/PDF）、沙箱 | `mcp_server/*.py` |
-| 界面层 | 录入页、面试页、报告页、雷达图 | `app.py`、`ui/*.py` |
+| 界面层 | 三视图路由、录入 / 面试 / 报告 / 后台 / 规则页面、设计令牌与 HTML 组件 | `app.py`、`ui/shell.py`、`ui/front.py`、`ui/interview.py`、`ui/report.py`、`ui/admin.py`、`ui/rules.py`、`ui/theme.py`、`ui/components.py` |
+| 观测层 | 会话级模型 / 工具调用计数、耗时与失败标记（只读、透传） | `agent/telemetry.py` |
 | 测试层 | 单元、集成、界面端到端 | `tests/` |
 | 文档层 | 需求、架构、演示脚本 | `docs/` |
 
@@ -618,9 +622,9 @@ class TTS(Protocol):
 
 | 需求 | 实现位置 | 测试位置 |
 | --- | --- | --- |
-| F1 | `ui/interview.py:setup_form`、`mcp_server/document.py` | `tests/integration/test_app_flow.py`、`tests/unit/test_document.py` |
-| F2 | `ui/interview.py:interview_body` | 同上 |
-| F3 | `ui/report.py:render_report` | 同上 |
+| F1 | `ui/front.py:render`、`ui/interview.py:setup_form`、`mcp_server/document.py` | `tests/integration/test_app_flow.py`、`tests/unit/test_document.py` |
+| F2 | `ui/interview.py:interview_body`、`ui/shell.py:topbar` | 同上 |
+| F3 | `ui/report.py:render_report`、`ui/components.py` | 同上 |
 | F4 | `agent/agents/resume.py`、`jd.py` | `tests/unit/test_agents.py` |
 | F5 | `mcp_server/toolkit.py:match_competencies` | `tests/unit/test_toolkit.py` |
 | F6 | `agent/orchestrator.py` | `tests/unit/test_orchestrator.py` |
@@ -631,10 +635,14 @@ class TTS(Protocol):
 | F11 | `agent/intent.py`、`agent/orchestrator.py:answer`、`ui/interview.py` | `tests/unit/test_intent.py` |
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
-| N4 | `tests/`（173 个用例）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行 |
+| N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
+| N4 | `tests/`（**205 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 86% |
+| N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |
 | N8 | `agent/orchestrator.py:retry`、`app.py`、`ui/report.py` | `tests/unit/test_orchestrator.py`、`tests/integration/test_app_flow.py` |
+| 界面三视图 | `app.py`、`ui/shell.py`、`ui/theme.py`、`ui/components.py`、`ui/rules.py` | `tests/integration/test_pages.py`、`tests/unit/test_components.py` |
+| 只读后台 | `ui/admin.py`、`agent/telemetry.py` | `tests/integration/test_admin_page.py` |
 | BUG-01 | `mcp_server/document.py:sanitize_text` | `tests/unit/test_document.py` |
 | BUG-06 | `agent/text.py`、`agent/agents/report.py` | `tests/unit/test_text.py` |
 | BUG-07 | `agent/text.py:is_duplicate_question`、`agent/orchestrator.py:_ask_next_question`、`agent/prompts/` | `tests/unit/test_text.py`、`test_orchestrator.py` |

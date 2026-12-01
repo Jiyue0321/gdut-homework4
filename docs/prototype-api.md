@@ -208,8 +208,9 @@
 
 ### 5.1 Alpha 已落地的只读后台（2026-11-26）
 
-Alpha 期确认「只读后台、不碰持久化」，实现为独立的 Streamlit 多页面 `pages/1_后台管理.py`，
-与主站共享 `st.session_state`，**不改动 `app.py` 的任何流程**。
+Alpha 期确认「只读后台、不碰持久化」，实现为 `ui/admin.py` 的只读后台视图
+（`pages/` 目录已随 12-01 的原生 Streamlit 重构移除），
+与主站共享 `st.session_state`，**不改动面试流程本身**。
 
 | 页面 | 实现方式 | 数据真实性 |
 | --- | --- | --- |
@@ -218,7 +219,7 @@ Alpha 期确认「只读后台、不碰持久化」，实现为独立的 Streaml
 | 系统配置 | 读 `load_config()`、`agent/prompts` 常量、`INDUSTRY_KEYWORDS`，Key 只显示掩码 | **真实配置**；只读，不可改 |
 | 运行日志 | `agent/telemetry.py` 的 `Recorder` 记录模型与工具调用 | **本次会话真实调用**；不落盘 |
 
-**观测层的接线方式**：`app.py` 用 `CountingChat` / `InstrumentedTools` 把 `LLMClient` 与工具层
+**观测层的接线方式**：`ui/front.py` 用 `CountingChat` / `InstrumentedTools` 把 `LLMClient` 与工具层
 各包一层，只记调用次数、耗时与结果摘要，行为完全透传。`InstrumentedTools` 用 `__getattr__`
 统一包装，将来新增工具无需改观测代码。
 
