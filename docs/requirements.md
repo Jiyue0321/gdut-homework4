@@ -1,7 +1,7 @@
 # 软件需求规格说明书
 
 **项目名称**：面面俱到 · 模拟面试多智能体
-**文档版本**：V1.9
+**文档版本**：V1.9.1
 **编写日期**：2026-11-04　**最近更新**：2026-12-01
 **所属课程**：软件工程
 **团队仓库**：https://github.com/Jiyue0321/gdut-homework4
@@ -81,6 +81,7 @@
 | 11 | 2026-11-04 | V1.7.1 | 修复同一亮点被反复出题的问题（BUG-07）：出题提示携带已问清单，并对近似重复的问题自动重出一次；补充 F6 验收标准 5、7 | 苏炜康 |
 | 12 | 2026-11-24 | V1.8 | Alpha 冲刺：接入 CI 与覆盖率（S3）；补充 N5 性能实测数据与未达标说明；文档版本号、日期与代码现状对齐 | 苏炜康 |
 | 13 | 2026-12-01 | V1.9 | Alpha 定稿：界面按原型重构为原生 Streamlit 三视图（`ui/theme.py`、`ui/components.py`、`ui/admin.py`），删除 Vue + FastAPI 并行界面；用例更新为 205 条、覆盖率基线 86%；补充界面层与观测层在 10.2 的代码对应关系 | 苏炜康 |
+| 14 | 2026-12-01 | V1.9.1 | 已答题由堆叠改为单题翻页（上一题 / 下一题，默认最新）；导出文件名改为「面面俱到_岗位_复盘报告_日期」；用例 212 条 | 苏炜康 |
 
 ---
 
@@ -229,6 +230,8 @@
   5. 回答为空时提交，提示「回答不能为空」，不推进流程；回答少于 8 字时提示「回答太短」，同样不推进。
   6. 提交内容被判定为「系统反馈 / 测试吐槽」时（见 F11），提示用户重新作答，不打分、不推进。
   7. 出题失败导致当前无题可答时，页面显示失败原因与「重试当前步骤」按钮，不出现永久「请稍候」。
+  8. 已答题默认只展示最新一题，通过「上一题 / 下一题」翻页查看，进度显示「第 x / y 题」；
+     新答完一题后自动跳到最新一题，翻页时保持当前页。
 
 #### F3 复盘报告页
 
@@ -319,7 +322,8 @@
 - **输入**：报告数据。
 - **输出**：`.md` 或 `.pdf` 文件。
 - **验收标准**：
-  1. 下载文件名为「面试复盘报告.md」「面试复盘报告.pdf」，Markdown 编码为 UTF-8。
+  1. 下载文件名为「面面俱到_<岗位>_复盘报告_<YYYYMMDD>.md / .pdf」，Markdown 编码为 UTF-8；
+     岗位名中的 `/ : * ? " < > |` 等非法字符被清洗，岗位为空时回退「目标岗位」。
   2. Markdown 与 PDF 内容均包含：目标行业（非通用时）、总分、能力得分表、逐题回顾、
      交叉拷问表、优势、待改进、行动清单、参考答案。
   3. PDF 为 A4 版式，中文字形正常显示（优先嵌入本机中文字体，缺字体时回退 CID 字体）。
@@ -383,7 +387,7 @@
 - 界面流程使用 Streamlit `AppTest` 端到端验证。
 - **验收**：`pytest` 全绿，slow 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
-  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **86%**（205 条用例，2338 条语句）。
+  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **86%**（212 条用例，2366 条语句）。
 
 #### N5 性能
 
@@ -630,13 +634,13 @@ class TTS(Protocol):
 | F6 | `agent/orchestrator.py` | `tests/unit/test_orchestrator.py` |
 | F7 | `agent/orchestrator.py:_run_cross_exam` | 同上 |
 | F8 | `mcp_server/rubric.py`、`agent/agents/report.py` | `tests/integration/test_golden_interview.py` |
-| F9 | `mcp_server/toolkit.py:render_report_md/export_report`、`mcp_server/pdf_report.py` | `tests/unit/test_toolkit.py` |
+| F9 | `mcp_server/toolkit.py:render_report_md/export_report`、`mcp_server/pdf_report.py`、`ui/report.py:build_export_name` | `tests/unit/test_toolkit.py`、`tests/unit/test_report_export.py` |
 | F10 | `mcp_server/question_bank.py`、`agent/orchestrator.py:_bank_hints` | `tests/unit/test_question_bank.py`、`test_orchestrator.py` |
 | F11 | `agent/intent.py`、`agent/orchestrator.py:answer`、`ui/interview.py` | `tests/unit/test_intent.py` |
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
 | N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
-| N4 | `tests/`（**205 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 86% |
+| N4 | `tests/`（**212 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 86% |
 | N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |

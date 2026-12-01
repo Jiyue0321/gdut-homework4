@@ -109,8 +109,8 @@ python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run�
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 ```
 
-当前 **205 passed / 1 deselected**，语句覆盖率 **86%**（`agent` / `mcp_server` / `ui` / `app.py`，
-共 2338 条语句，未覆盖 332 条）。
+当前 **212 passed / 1 deselected**，语句覆盖率 **86%**（`agent` / `mcp_server` / `ui` / `app.py`，
+共 2366 条语句，未覆盖 332 条）。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
@@ -120,6 +120,8 @@ python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API �
 | `mcp_server/toolkit.py` | 94% | 缺口匹配、抽题、评分聚合 |
 | `ui/` | 77–97% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
 | `ui/components.py` | 97% | 步骤条、统计卡、题卡、轮次卡等纯函数组件 |
+| `ui/interview.py` | 92% | 录入、作答、追问与已答题翻页 |
+| `ui/report.py` | 83% | 报告渲染、交叉拷问与导出文件名 |
 | `ui/admin.py` | 79% | 只读后台四个标签页；会话态概览分支未铺满 |
 | `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
 | `agent/voice.py` | 0% | 只有 Protocol 与 `NotImplementedError` 占位，无逻辑可测 |
