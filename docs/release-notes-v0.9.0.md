@@ -128,8 +128,8 @@ Windows 用户可直接双击 `start.bat`，脚本会自动建环境、装依赖
 ## 文档
 
 - [需求分析文档](docs/requirements.md) — F1–F11 功能需求、N1–N8 非功能需求
-- [Alpha 冲刺复盘](docs/alpha-retrospective.md) — 现状盘点、现存问题、改进方案
-- [成员分工与工作量](docs/alpha-workload.md)
+- [Alpha 冲刺复盘](docs/alpha冲刺总结.md) — 现状盘点、现存问题、改进方案
+- [成员分工与工作量](docs/alpha冲刺成员分工.md)
 - [云端稳定性验证记录](docs/stability-check.md) — 冷启动、MCP 路径、PDF 字体、完整流程实测数据
 
 ---

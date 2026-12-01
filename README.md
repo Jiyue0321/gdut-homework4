@@ -123,13 +123,13 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 ```bash
 pytest                  # 单元 + golden 集成测试，不调用真实模型
 pytest -m slow          # 需要真实 API Key 的联调测试
-pytest --cov=agent --cov=mcp_server --cov=ui --cov=app --cov-report=term-missing
+pytest --cov=agent --cov=mcp_server --cov=ui --cov=pages --cov=app --cov=interview_api --cov-report=term-missing
 python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run，只检查配置与工具链
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 ```
 
-当前 **190 passed / 1 deselected**，语句覆盖率 **85%**（`agent` / `mcp_server` / `ui` / `pages` / `app.py`，
-共 2186 条语句，未覆盖 328 条）。
+当前 **193 passed / 1 deselected**，语句覆盖率 **87%**（`agent` / `mcp_server` / `ui` / `pages` / `app.py` / `interview_api.py`，
+共 2423 条语句，未覆盖 312 条）。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
@@ -139,6 +139,7 @@ python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API �
 | `mcp_server/toolkit.py` | 94% | 缺口匹配、抽题、评分聚合 |
 | `ui/` | 81–90% | 页面渲染与下载按钮 |
 | `pages/` | 80% | 只读后台页；按原型重做的统计卡与表格渲染，会话态概览分支未铺满 |
+| `interview_api.py` | 90% | Vue 的 HTTP 接口：会话生命周期、`revision` 冲突、重试与报告导出 |
 | `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
 | `agent/voice.py` | 0% | 只有 Protocol 与 `NotImplementedError` 占位，无逻辑可测 |
 
@@ -180,8 +181,8 @@ OPENAI_MODEL = "deepseek-chat"
 | 文档 | 内容 |
 | --- | --- |
 | [软件需求规格说明书](docs/requirements.md) | F1–F11 功能需求、N1–N8 非功能需求、验收标准与代码对应表 |
-| [Alpha 冲刺复盘](docs/alpha-retrospective.md) | 现状盘点、现存问题、落地方案、冲刺目标、计划 vs 实际 |
-| [成员分工与工作量](docs/alpha-workload.md) | S1–S11 任务的交付物、人天与占比 |
+| [Alpha 冲刺复盘](docs/alpha冲刺总结.md) | 现状盘点、现存问题、落地方案、冲刺目标、计划 vs 实际、后半段增量与博客素材 |
+| [成员分工与工作量](docs/alpha冲刺成员分工.md) | S1–S12 任务的交付物、人天与占比 |
 | [云端稳定性验证记录](docs/stability-check.md) | 冷启动、MCP 路径、PDF 字体、完整流程的实测数据 |
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
 | [原型后台接口约定](docs/prototype-api.md) | 后台各页数据来源、Alpha 只读实现记录与 Beta 持久化 A 计划 |
