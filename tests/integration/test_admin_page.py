@@ -13,8 +13,8 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
+from ui.admin import render as render_admin
 
-ADMIN_PATH = Path(__file__).resolve().parents[2] / "pages" / "1_后台管理.py"
 TIMEOUT = 90
 
 
@@ -114,7 +114,7 @@ def _open(page: AppTest, tab: str) -> AppTest:
 
 @pytest.fixture
 def admin() -> AppTest:
-    page = AppTest.from_file(str(ADMIN_PATH), default_timeout=TIMEOUT)
+    page = AppTest.from_string("from ui.admin import render\nrender()", default_timeout=TIMEOUT)
     page.run()
     return page
 
