@@ -6,9 +6,9 @@
 
 **在线体验**：<https://interview-agent-test.streamlit.app>
 
-> 该地址是 **Streamlit 主站**。Vue 版界面由 FastAPI 提供，Streamlit Cloud 不会启动 FastAPI，
-> 因此需要在侧边栏「Vue前端」中通过 `VUE_APP_URL` 指向独立部署的服务，或在本机按
-> [Vue 版部署说明](docs/deploy-vue.md) 双进程运行。
+> 主站就是一个完整的 Streamlit 应用，顶部三个视图：**前台应用 / 后台管理 / 交互与规则说明**，
+> 界面按 `prototype/index.html` 重做。部署只需要 `streamlit run app.py` 一个进程，
+> 不需要额外的 Web 服务或前端构建。
 
 > 免费实例无访问时会休眠，冷启动约 30–60 秒，期间页面显示「Your app is waking up」，等待即可。
 > 演示或答辩前请提前打开一次预热。
@@ -17,7 +17,7 @@
 前台 3 页 + 后台 4 页的高保真交互原型，不接后端，用于展示下一版界面设计；
 打开方式、演示数据边界与答辩截图清单见 [prototype/README.md](prototype/README.md)。
 
-**只读后台**：运行主站后，侧边栏进入「后台管理」，可查看题库统计、系统配置与本次会话的
+**只读后台**：顶部导航进入「后台管理」，可查看题库统计、系统配置与本次会话的
 模型/工具调用记录。数据全部来自真实系统，**不写任何内容**——跨会话统计需要持久化，见
 [原型后台接口约定](docs/prototype-api.md) §5.2。
 
@@ -39,8 +39,11 @@
 ## 架构
 
 ```
-Streamlit 界面（5 步向导）
-  └─ agent/orchestrator.py         确定性状态机：阶段流转、题量上限、评分聚合
+Streamlit 界面（顶部三视图：前台 / 后台 / 规则）
+  ├─ ui/theme.py                    设计令牌 + 全局样式（唯一 CSS 出口）
+  ├─ ui/shell.py                    路由表、顶部导航、页脚
+  ├─ ui/front.py                    录入 → 面试 → 复盘的流程编排
+  └─ agent/orchestrator.py          确定性状态机：阶段流转、题量上限、评分聚合
        ├─ agent/agents/*            无状态智能体：简历分析 / 岗位分析 / 面试官 / 评估 / 报告
        ├─ agent/llm.py              结构化 JSON 输出（OpenAI 兼容接口）
        └─ agent/tools.py            ToolProvider ─┬─ LocalTools（进程内直调）
@@ -57,15 +60,11 @@ Streamlit 界面（5 步向导）
 
 | 目录 | 说明 |
 | --- | --- |
-| `app.py` | Streamlit 入口与 5 步向导 |
-| `pages/` | 只读后台页（概览 / 题库 / 配置 / 运行日志），与主站共享会话 |
+| `app.py` | Streamlit 入口：只负责 `st.navigation` 路由与注入主题 |
+| `ui/` | 全部界面代码：`theme.py`（设计令牌 + CSS）、`shell.py`（导航）、`components.py`（HTML 组件）、`front.py` / `interview.py` / `report.py` / `admin.py` / `rules.py`（五个页面模块） |
 | `agent/` | 编排器、智能体、LLM 封装、确定性工具客户端、语音接口 |
 | `mcp_server/` | MCP 工具服务、评分函数、题库、路径沙箱 |
-| `ui/` | 页面与组件（雷达图、评分卡、对话记录、报告） |
 | `prototype/` | 高保真界面原型，单文件静态页，见 [prototype/README.md](prototype/README.md) |
-| `frontend/` | 按原型实现的 Vue 3 界面 |
-| `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
-| `Dockerfile` / `render.yaml` | Vue + FastAPI 的一体化镜像与 Render 部署模板，见 [部署说明](docs/deploy-vue.md) |
 | `tests/` | 单元测试与 golden 集成测试 |
 | `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
 | `docs/` | 需求、设计、冲刺复盘、稳定性验证、原型接口约定 |
@@ -89,50 +88,23 @@ streamlit run app.py
 浏览器打开 <http://localhost:8501>。模型接口为 OpenAI 兼容协议，默认 DeepSeek，
 可通过 `OPENAI_BASE_URL` / `OPENAI_MODEL` 切换到通义千问、智谱 GLM。
 
-### Vue 版 AI 面试
+### 界面说明
 
-需要 Python 3.13 或 3.14、Node.js 24，以及一个项目支持的模型 API Key。在项目根目录的 `.env` 中设置服务地址、模型名称和 `OPENAI_API_KEY`。已有 `.env` 时直接编辑，首次配置可从 `.env.example` 复制。
-
-在项目根目录执行以下命令。已有 `.venv` 可以跳过创建虚拟环境。
-
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run build
-.\.venv\Scripts\python.exe -m uvicorn interview_api:app --host 127.0.0.1 --port 8000
-```
-
-打开 <http://127.0.0.1:8000>。Vue 支持简历和 JD 文件导入、真实 AI 出题与评分、追问、交叉拷问、复盘报告和 Markdown / PDF 导出。后台可查看题库、当前配置及本场模型与工具日志。模型密钥由 Python 读取。
-
-**在 Streamlit 里查看 Vue**：主站侧边栏新增「Vue前端」页。本机同时启动 `uvicorn` 后，
-该页默认嵌入 `http://127.0.0.1:8000`；云端则在 Streamlit Secrets 配置
-`VUE_APP_URL = "https://你的服务地址"`，完整步骤见 [Vue 版部署说明](docs/deploy-vue.md)。
-
-开发 Vue 时，可以保持 Python 服务运行，在另一个终端从项目根目录执行 `npm.cmd --prefix frontend run dev`，然后访问 <http://127.0.0.1:5173>。Vite 将 `/api` 请求转发到 8000 端口。接口文档在 <http://127.0.0.1:8000/docs>。
-
-会话保存在 Python 进程内，当前标签页刷新可继续。结束会话、重启服务或空闲超过一小时后，需要重新开始面试。Python 服务使用单个进程保存会话。
-
-#### Vue 与 Python 的接口
-
-| 操作 | API | Python 服务负责 |
+| 视图 | 地址 | 内容 |
 | --- | --- | --- |
-| 读取配置与题库 | `GET /api/config` 和 `GET /api/questions` | 返回有效的配置、行业及项目题库 |
-| 导入文件 | `POST /api/documents/extract?filename=…` | 解析 PDF、TXT 和 Markdown，返回可编辑文字 |
-| 开始与恢复 | `PUT` 和 `GET /api/interviews/{id}` | 分析简历与 JD，返回当前题目、评分标准和进度 |
-| 提交回答 | `POST /api/interviews/{id}/answers` | 验证作答，评分、追问、推进面试并生成报告 |
-| 重试 | `POST /api/interviews/{id}/retry` | 从失败的出题、交叉拷问或复盘阶段继续 |
-| 下载 | `GET /api/interviews/{id}/report/{format}` | 从同一份报告数据渲染 Markdown 或 PDF |
-| 结束面试 | `DELETE /api/interviews/{id}` | 清理会话及预取资源 |
+| 前台应用 | `/` | 录入简历与 JD → 逐题作答 → 复盘报告，三步步骤条与题卡 |
+| 后台管理 | `/admin` | 数据概览 / 题库管理 / 系统配置 / 运行日志，四个顶部标签 |
+| 交互与规则说明 | `/rules` | 页面流转、交互规则与数据范围，纯静态 |
 
-Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试需要带最新的 `revision`，服务端发现进度已更新时返回 `409`，读取最新会话后即可继续。
+界面样式全部来自 `ui/theme.py`：主色 `#2E5EAA`、卡片 14px 圆角、顶栏渐变。
+需要改配色时只改这一个文件，页面代码不用动。
 
 ## 测试
 
 ```bash
 pytest                  # 单元 + golden 集成测试，不调用真实模型
 pytest -m slow          # 需要真实 API Key 的联调测试
-pytest --cov=agent --cov=mcp_server --cov=ui --cov=pages --cov=app --cov=interview_api --cov-report=term-missing
+pytest --cov=agent --cov=mcp_server --cov=ui --cov=app --cov-report=term-missing
 python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run，只检查配置与工具链
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 ```
@@ -164,9 +136,9 @@ Streamlit Cloud 直接从 GitHub 部署。密钥写在应用的 Secrets 中：
 ```toml
 OPENAI_API_KEY = "sk-..."
 OPENAI_MODEL = "deepseek-chat"
-# 可选：独立部署的 Vue + FastAPI 地址，供侧边栏「Vue前端」嵌入
-VUE_APP_URL = "https://你的服务地址"
 ```
+
+只有这一个应用，没有额外的 Web 服务、Node 构建或数据库。
 
 部署注意事项：
 
@@ -180,23 +152,6 @@ VUE_APP_URL = "https://你的服务地址"
   报告页在未内嵌时会直接提示；`tests/unit/test_pdf_font.py` 也断言了这一点。
 - **模型选择**：`deepseek-chat` 单题约 3 秒；`deepseek-flash` 带推理 token，延迟约翻倍，
   对 N5 的「单题 ≤3 秒」指标有压力，演示与测试建议用 `deepseek-chat`。
-
-### Vue 版独立部署
-
-Streamlit Cloud 只执行 `streamlit run app.py`，不会启动 `interview_api.py`，所以 Vue 页面
-**不可能只靠 Streamlit 部署就出现**。正确做法是把 Vue + FastAPI 单独部署一份：
-
-```bash
-# 任意支持 Docker 的平台，仓库已提供 Dockerfile 与 render.yaml
-docker build -t mockstar .
-docker run --rm -p 8000:8000 --env-file .env mockstar
-```
-
-- Render：Dashboard → New → Blueprint → 选择本仓库，填 `OPENAI_API_KEY` 即可；
-- Hugging Face Spaces：选 Docker SDK，设 `app_port: 8000`；
-- 部署完成后把地址写入 Streamlit Secrets 的 `VUE_APP_URL`，主站侧边栏「Vue前端」会自动嵌入。
-
-完整步骤、验证清单与常见问题见 [Vue 版部署说明](docs/deploy-vue.md)。
 
 ## 团队
 
@@ -215,7 +170,6 @@ docker run --rm -p 8000:8000 --env-file .env mockstar
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
 | [原型后台接口约定](docs/prototype-api.md) | 后台各页数据来源、Alpha 只读实现记录与 Beta 持久化 A 计划 |
 | [原型说明](prototype/README.md) | 打开方式、技术栈、演示数据边界、答辩截图与录屏清单 |
-| [Vue 版部署说明](docs/deploy-vue.md) | 为什么 Streamlit 看不到 Vue、Render / HF / 本机三种部署方式 |
 | [v0.9.0 Release 正文](docs/release-notes-v0.9.0.md) | Alpha 基线版本的发布说明 |
 
 设计说明书（系统设计 34 页、数据库设计 24 页）见 `docs/` 下两份 PDF。
