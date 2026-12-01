@@ -69,46 +69,84 @@ header[data-testid="stHeader"],
 div[class*="st-key-topbar"] {{
   background: linear-gradient(100deg, #22467F, #2E5EAA 55%, #4A7BC8);
   border-radius: 12px;
-  padding: 10px 18px;
-  margin-bottom: 18px;
-  box-shadow: 0 6px 20px rgb(31 59 110 / 18%);
+  padding: 12px 24px;
+  margin-bottom: 20px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 15%);
 }}
-div[class*="st-key-topbar"] [data-testid="stVerticalBlock"],
-div[class*="st-key-topbar"] [data-testid="stHorizontalBlock"] {{
-  gap: 0.4rem;
+div[class*="st-key-topbar"] > [data-testid="stVerticalBlock"] {{ gap: 0; }}
+div[class*="st-key-topbar"] > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] {{
+  gap: 24px;
   align-items: center;
 }}
+
+/* 品牌：白底方块 + 主副标题 */
 .ms-brand {{ display: flex; align-items: center; gap: 10px; color: #fff; }}
 .ms-brand .mark {{
   display: grid; place-items: center;
-  width: 34px; height: 34px; border-radius: 9px;
+  width: 32px; height: 32px; border-radius: 9px;
   background: #fff; color: var(--ms-blue);
   font-size: 15px; font-weight: 800;
 }}
-.ms-brand .t {{ display: block; font-size: 17px; font-weight: 700; letter-spacing: .4px; }}
-.ms-brand .s {{ display: block; font-size: 11px; color: #E1ECFF; letter-spacing: .7px; }}
+.ms-brand .t {{ display: block; font-size: 18px; font-weight: 700; letter-spacing: .5px; line-height: 1.35; }}
+.ms-brand .s {{
+  display: block; font-size: 11px; font-weight: 400;
+  color: #fff; opacity: .8; letter-spacing: 1px; line-height: 1.3;
+}}
 
-div[class*="st-key-topbar"] [data-testid="stPageLink"] {{ margin: 0; }}
-div[class*="st-key-topbar"] [data-testid="stPageLink"] a {{
-  display: flex; justify-content: center;
-  padding: 7px 14px;
-  border: 1px solid rgb(255 255 255 / 35%);
+/* 导航行：靠右、按内容宽度排列 */
+div[class*="st-key-topnav"] > [data-testid="stVerticalBlock"] {{ gap: 0; }}
+div[class*="st-key-topnav"] [data-testid="stHorizontalBlock"] {{
+  justify-content: flex-end;
+  gap: 6px;
+  align-items: center;
+}}
+div[class*="st-key-topnav"] [data-testid="stColumn"] {{
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+}}
+div[class*="st-key-topnav"] [data-testid="stPageLink"] {{ margin: 0; }}
+div[class*="st-key-topnav"] [data-testid="stPageLink"] a {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border: 1px solid rgb(255 255 255 / 25%);
   border-radius: 8px;
+  background: transparent;
   color: #fff !important;
-  font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
+  transition: background .2s;
 }}
-div[class*="st-key-topbar"] [data-testid="stPageLink"] a p {{
-  color: inherit !important; font-size: 13px; font-weight: 600; margin: 0;
+div[class*="st-key-topnav"] [data-testid="stPageLink"] a p {{
+  color: inherit !important;
+  font-size: 13px;
+  font-weight: 400;
+  margin: 0;
 }}
-div[class*="st-key-topbar"] [data-testid="stPageLink"] a:hover {{
+div[class*="st-key-topnav"] [data-testid="stPageLink"] a:hover {{
   background: rgb(255 255 255 / 14%);
 }}
 div[class*="st-key-navlink_current"] a {{
   background: #fff !important;
   border-color: #fff !important;
 }}
-div[class*="st-key-navlink_current"] a p {{ color: var(--ms-blue-dark) !important; }}
+div[class*="st-key-navlink_current"] a p {{
+  color: var(--ms-blue-dark) !important;
+  font-weight: 700 !important;
+}}
+.ms-teamtag {{
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid #D9A441;
+  border-radius: 5px;
+  background: var(--ms-amber-light);
+  color: #8A5A12;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}}
 
 /* ---------------------------------------------------------------- 标题 */
 .ms-h1 {{ margin: 4px 0 2px; color: var(--ms-blue-dark); font-size: 22px; font-weight: 700; }}
@@ -411,6 +449,14 @@ div[class*="st-key-admin_tabs"] button[data-testid="stBaseButton-primary"] {{
 /* ---------------------------------------------------------------- 窄屏 */
 @media (max-width: 900px) {{
   .ms-grid4 {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  div[class*="st-key-topbar"] > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] {{
+    flex-wrap: wrap;
+    gap: 12px;
+  }}
+  div[class*="st-key-topnav"] [data-testid="stHorizontalBlock"] {{
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }}
 }}
 @media (max-width: 640px) {{
   .block-container {{ padding-left: .8rem; padding-right: .8rem; }}
