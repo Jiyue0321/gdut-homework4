@@ -6,6 +6,10 @@
 
 **在线体验**：<https://interview-agent-test.streamlit.app>
 
+> 该地址是 **Streamlit 主站**。Vue 版界面由 FastAPI 提供，Streamlit Cloud 不会启动 FastAPI，
+> 因此需要在侧边栏「Vue前端」中通过 `VUE_APP_URL` 指向独立部署的服务，或在本机按
+> [Vue 版部署说明](docs/deploy-vue.md) 双进程运行。
+
 > 免费实例无访问时会休眠，冷启动约 30–60 秒，期间页面显示「Your app is waking up」，等待即可。
 > 演示或答辩前请提前打开一次预热。
 
@@ -61,6 +65,7 @@ Streamlit 界面（5 步向导）
 | `prototype/` | 高保真界面原型，单文件静态页，见 [prototype/README.md](prototype/README.md) |
 | `frontend/` | 按原型实现的 Vue 3 界面 |
 | `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
+| `Dockerfile` / `render.yaml` | Vue + FastAPI 的一体化镜像与 Render 部署模板，见 [部署说明](docs/deploy-vue.md) |
 | `tests/` | 单元测试与 golden 集成测试 |
 | `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
 | `docs/` | 需求、设计、冲刺复盘、稳定性验证、原型接口约定 |
@@ -100,6 +105,10 @@ npm.cmd --prefix frontend run build
 
 打开 <http://127.0.0.1:8000>。Vue 支持简历和 JD 文件导入、真实 AI 出题与评分、追问、交叉拷问、复盘报告和 Markdown / PDF 导出。后台可查看题库、当前配置及本场模型与工具日志。模型密钥由 Python 读取。
 
+**在 Streamlit 里查看 Vue**：主站侧边栏新增「Vue前端」页。本机同时启动 `uvicorn` 后，
+该页默认嵌入 `http://127.0.0.1:8000`；云端则在 Streamlit Secrets 配置
+`VUE_APP_URL = "https://你的服务地址"`，完整步骤见 [Vue 版部署说明](docs/deploy-vue.md)。
+
 开发 Vue 时，可以保持 Python 服务运行，在另一个终端从项目根目录执行 `npm.cmd --prefix frontend run dev`，然后访问 <http://127.0.0.1:5173>。Vite 将 `/api` 请求转发到 8000 端口。接口文档在 <http://127.0.0.1:8000/docs>。
 
 会话保存在 Python 进程内，当前标签页刷新可继续。结束会话、重启服务或空闲超过一小时后，需要重新开始面试。Python 服务使用单个进程保存会话。
@@ -128,8 +137,8 @@ python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run�
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 ```
 
-当前 **193 passed / 1 deselected**，语句覆盖率 **87%**（`agent` / `mcp_server` / `ui` / `pages` / `app.py` / `interview_api.py`，
-共 2423 条语句，未覆盖 312 条）。
+当前 **197 passed / 1 deselected**，语句覆盖率 **87%**（`agent` / `mcp_server` / `ui` / `pages` / `app.py` / `interview_api.py`，
+共 2459 条语句，未覆盖 312 条）。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
@@ -138,7 +147,7 @@ python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API �
 | `mcp_server/pdf_report.py` | 95% | 含字体未内嵌时的回退分支 |
 | `mcp_server/toolkit.py` | 94% | 缺口匹配、抽题、评分聚合 |
 | `ui/` | 81–90% | 页面渲染与下载按钮 |
-| `pages/` | 80% | 只读后台页；按原型重做的统计卡与表格渲染，会话态概览分支未铺满 |
+| `pages/` | 83% | 只读后台与 Vue 入口页；后台统计卡与表格渲染已覆盖，会话态概览分支未铺满 |
 | `interview_api.py` | 90% | Vue 的 HTTP 接口：会话生命周期、`revision` 冲突、重试与报告导出 |
 | `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
 | `agent/voice.py` | 0% | 只有 Protocol 与 `NotImplementedError` 占位，无逻辑可测 |
@@ -155,6 +164,8 @@ Streamlit Cloud 直接从 GitHub 部署。密钥写在应用的 Secrets 中：
 ```toml
 OPENAI_API_KEY = "sk-..."
 OPENAI_MODEL = "deepseek-chat"
+# 可选：独立部署的 Vue + FastAPI 地址，供侧边栏「Vue前端」嵌入
+VUE_APP_URL = "https://你的服务地址"
 ```
 
 部署注意事项：
@@ -169,6 +180,23 @@ OPENAI_MODEL = "deepseek-chat"
   报告页在未内嵌时会直接提示；`tests/unit/test_pdf_font.py` 也断言了这一点。
 - **模型选择**：`deepseek-chat` 单题约 3 秒；`deepseek-flash` 带推理 token，延迟约翻倍，
   对 N5 的「单题 ≤3 秒」指标有压力，演示与测试建议用 `deepseek-chat`。
+
+### Vue 版独立部署
+
+Streamlit Cloud 只执行 `streamlit run app.py`，不会启动 `interview_api.py`，所以 Vue 页面
+**不可能只靠 Streamlit 部署就出现**。正确做法是把 Vue + FastAPI 单独部署一份：
+
+```bash
+# 任意支持 Docker 的平台，仓库已提供 Dockerfile 与 render.yaml
+docker build -t mockstar .
+docker run --rm -p 8000:8000 --env-file .env mockstar
+```
+
+- Render：Dashboard → New → Blueprint → 选择本仓库，填 `OPENAI_API_KEY` 即可；
+- Hugging Face Spaces：选 Docker SDK，设 `app_port: 8000`；
+- 部署完成后把地址写入 Streamlit Secrets 的 `VUE_APP_URL`，主站侧边栏「Vue前端」会自动嵌入。
+
+完整步骤、验证清单与常见问题见 [Vue 版部署说明](docs/deploy-vue.md)。
 
 ## 团队
 
@@ -187,6 +215,7 @@ OPENAI_MODEL = "deepseek-chat"
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
 | [原型后台接口约定](docs/prototype-api.md) | 后台各页数据来源、Alpha 只读实现记录与 Beta 持久化 A 计划 |
 | [原型说明](prototype/README.md) | 打开方式、技术栈、演示数据边界、答辩截图与录屏清单 |
+| [Vue 版部署说明](docs/deploy-vue.md) | 为什么 Streamlit 看不到 Vue、Render / HF / 本机三种部署方式 |
 | [v0.9.0 Release 正文](docs/release-notes-v0.9.0.md) | Alpha 基线版本的发布说明 |
 
 设计说明书（系统设计 34 页、数据库设计 24 页）见 `docs/` 下两份 PDF。

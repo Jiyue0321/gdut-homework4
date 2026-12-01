@@ -3,7 +3,7 @@
 **项目**：面面俱到 · 模拟面试多智能体
 **仓库**：https://github.com/Jiyue0321/gdut-homework4
 **冲刺周期**：2026-11-24 ~ 2026-12-07（两周）
-**文档版本**：V1.3　**编写日期**：2026-11-23　**最近更新**：2026-12-01（S12 拆分前后端分工，§10 增量与博客素材）
+**文档版本**：V1.4　**编写日期**：2026-11-23　**最近更新**：2026-12-01（补 Vue 在 Streamlit 内的入口与独立部署方案）
 
 ---
 
@@ -243,15 +243,15 @@ Alpha 期内原型只做「设计基线 + 演示」用途；真正接后端放�
 | S10 后台接口约定 | 12-01 ~ 12-03 | **初稿已存在**：`docs/prototype-api.md` 已提交（6810af1），11-26 升至 V1.1 | 提前产出，待前后端双签 |
 | S10b 只读后台落地 | 计划外 | **完成**：`pages/1_后台管理.py` + `agent/telemetry.py`，4 个标签页全部只读真实数据；11-26 按原型重做视觉后用例 173→190，纳入 pages 后覆盖率 85% | 计划外新增。理由见 §9.3 第 5 条：只读部分成本低、答辩收益高，且不动持久化 |
 | S11 原型材料 | 12-05 ~ 12-07 | **部分完成**：截图 / 录屏清单与深链接参数已写入 `prototype/README.md` §6，实际截图待 PPT 负责人按清单产出 | 交付标准已就位，素材本身尚未生成 |
-| S12a/S12b Vue 接入 | 计划外 | **完成**：S12a 三视图 + 构建通过；S12b 七个接口 + 会话锁 / `revision`；Python 用例 190→193，`interview_api.py` 覆盖率 90% | 计划外新增，按「前端页面 / 后端接口」拆分，分别计入陈、苏的工作量；定位仍是并行界面，不替换主站 |
+| S12a/S12b Vue 接入 | 计划外 | **完成**：S12a 三视图 + 构建通过；S12b 七个接口 + 会话锁 / `revision`；用例 190→193（修复 Vue 入口后 197），`interview_api.py` 覆盖率 90% | 计划外新增，按「前端页面 / 后端接口」拆分，分别计入陈、苏的工作量；定位仍是并行界面，不替换主站 |
 
 ### 9.2 冲刺目标达成情况
 
 | 编号 | 目标 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | G1 | 陌生人能独立完成 6 题面试 | **已验证** | `stability-check.md` V5 两次完整流程，均无报错 |
-| G2 | `pytest` 全绿 ≥148 用例，CI 绿 | **达成** | 本地 **193 passed / 1 deselected / 36.6 秒**；CI 已接入，`main` 每次 push 自动跑 |
-| G3 | 覆盖率基线公开 | **达成（提前）** | 语句覆盖率 **87%**（2423 条语句，含 `pages/`、`interview_api.py`），逐模块数据见 README「测试」一节；CI 作为产物上传 `coverage.xml` |
+| G2 | `pytest` 全绿 ≥148 用例，CI 绿 | **达成** | 本地 **197 passed / 1 deselected / 66.0 秒**；CI 已接入，`main` 每次 push 自动跑 |
+| G3 | 覆盖率基线公开 | **达成（提前）** | 语句覆盖率 **87%**（2459 条语句，含 `pages/`、`interview_api.py`），逐模块数据见 README「测试」一节；CI 作为产物上传 `coverage.xml` |
 | G4 | 文档与代码零漂移 | **未达成** | S7 未开始 |
 | G5 | ≥2 个 Release | **部分达成** | `v0.9.0` tag 已在远端；Release 正文待补 |
 | G6 | 提交全部符合规范 | **达成** | 冲刺期自 11-24 起 12 次提交均为单主题、conventional commits，无 UI 直传 |
@@ -401,8 +401,8 @@ agent/ + mcp_server/（与 Streamlit 主站完全同源）
 
 | 项目 | 命令 | 结果 |
 | --- | --- | --- |
-| Python 测试 | `pytest` | **193 passed / 1 deselected，36.6 秒** |
-| 语句覆盖率 | `pytest --cov=agent --cov=mcp_server --cov=ui --cov=pages --cov=app --cov=interview_api` | **87%**（2423 条语句，未覆盖 312 条）；`interview_api.py` 90%、`pages/` 80% |
+| Python 测试 | `pytest` | **197 passed / 1 deselected，66.0 秒** |
+| 语句覆盖率 | `pytest --cov=agent --cov=mcp_server --cov=ui --cov=pages --cov=app --cov=interview_api` | **87%**（2459 条语句，未覆盖 312 条）；`interview_api.py` 90%、`pages/` 83%、Vue 入口页 100% |
 | 前端依赖 | `npm ci` | 35 个包，11 秒 |
 | 前端构建 | `npm run build` | 438 ms；JS 105.77 KB（gzip 40.61 KB），CSS 10.18 KB（gzip 2.99 KB） |
 | 接口集成 | `pytest tests/integration/test_interview_api.py` | 覆盖 6 题全流程、追问、`409` 冲突、报告失败重试、MD/PDF 导出、文件上传、缺 Key 提示 |
@@ -419,14 +419,17 @@ agent/ + mcp_server/（与 Streamlit 主站完全同源）
 | D3 | 未构建时根路径 404 | `dist/` 不入库，FastAPI 仅在 `dist/index.html` 存在时挂载静态页 | README 已把 `npm ci && npm run build` 写进启动步骤；演示脚本加前置检查 |
 | D4 | 两套界面并存易混淆 | Streamlit 主站 + Vue 原型版同时在线 | 演示时明确「主站 = 稳定入口，Vue = Beta 主界面候选」，共用同一后端 |
 | D5 | 覆盖率口径容易漂移 | 本次新增 `interview_api.py` 后 CI 与 README 都需同步 | CI 已加 `--cov=interview_api`，文档数字按同一命令复算 |
+| D6 | Vue 版在 Streamlit Cloud 上不可见 | Streamlit 只执行 `app.py`，不会启动 FastAPI；`frontend/dist` 也不入库 | 已加 `pages/2_Vue前端.py`（iframe + 探活）、`Dockerfile`、`render.yaml` 与 `docs/deploy-vue.md`；云端配置 `VUE_APP_URL` 后可见 |
 
 ### 10.6 对冲刺目标的更新
 
-- **G2** 由 190 更新为 **193 passed**；
+- **G2** 由 193 更新为 **197 passed**（新增 Vue 入口页的 4 条用例）；
 - **G3** 由 85% 更新为 **87%**（口径含 `interview_api.py`）；
 - **新增 G10**：Vue 可构建、可连本地 FastAPI 跑通含追问与导出的完整面试，**已达成**；
 - **G5** 仍为部分达成：`v0.9.0` tag 在远端，Release 正文与 `v1.0.0` 待冲刺末补齐；
-- **G9** 仍待前后端双签，`docs/prototype-api.md` 已是 V1.1。
+- **G9** 仍待前后端双签，`docs/prototype-api.md` 已是 V1.1；
+- **D6 已给出可执行修复**：Streamlit 侧新增「Vue前端」入口，FastAPI 侧提供 Dockerfile 与
+  Render 模板；配好 `VUE_APP_URL` 即可在 Streamlit 内显示，未配置时页面会说明原因。
 
 ### 10.7 博客可直接取用的素材
 
@@ -443,12 +446,12 @@ agent/ + mcp_server/（与 Streamlit 主站完全同源）
    适合讲「小系统也需要并发设计」。
 
 **建议配图**：后台四标签页截图；Vue 录入页 / 面试页 / 复盘页截图；上面的架构代码块；
-`pytest` 193 passed 与构建输出的终端截图；原型与 Vue 的并排对比图。
+`pytest` 197 passed 与构建输出的终端截图；原型与 Vue 的并排对比图。
 
 **可直接引用的句子**：
 
 > 原型负责「让人相信可以做出来」，接口层负责「证明真的能做出来」。
-> 193 条用例、87% 覆盖率不是装饰，它们让「换一层界面」这件事有回归可依。
+> 197 条用例、87% 覆盖率不是装饰，它们让「换一层界面」这件事有回归可依。
 
 **提交索引**：`004b203` → `0884015` → `9ad98f5` → `b460d4b` → `b08344a`。
 写博客时按这个顺序贴链接，读者能顺着提交看到每一步的动机与产出。
