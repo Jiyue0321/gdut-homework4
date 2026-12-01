@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Any
 
 import streamlit as st
@@ -13,8 +15,23 @@ from agent.state import AGENT_LABELS
 from ui import components
 from ui.interview import radar_chart
 
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
-def render_report(session, tools, *, export_name: str = "面试复盘报告") -> None:
+
+def build_export_name(session, *, today: datetime | None = None) -> str:
+    """导出文件名：面面俱到_岗位_复盘报告_日期。
+
+    岗位名来自用户输入，可能带 / : 等 Windows 非法字符，统一清洗；
+    清洗后为空时回退「目标岗位」。
+    """
+    role = _INVALID_FILENAME_CHARS.sub("", session.role_title or "")
+    role = re.sub(r"\s+", " ", role).strip(" .")
+    role = role[:20].strip(" .") or "目标岗位"
+    stamp = (today or datetime.now()).strftime("%Y%m%d")
+    return f"面面俱到_{role}_复盘报告_{stamp}"
+
+
+def render_report(session, tools, *, export_name: str | None = None) -> None:
     data = session.report_data
     st.markdown(components.steps(("录入简历与 JD", "模拟面试进行", "复盘报告"), 3), unsafe_allow_html=True)
     st.subheader("面试复盘报告")
@@ -53,7 +70,7 @@ def render_report(session, tools, *, export_name: str = "面试复盘报告") ->
             for warning in warnings:
                 st.warning(warning)
 
-    _render_export(session, tools, export_name)
+    _render_export(session, tools, export_name or build_export_name(session))
 
 
 def _render_narrative(narrative: dict[str, Any]) -> None:
