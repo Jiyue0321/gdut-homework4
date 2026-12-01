@@ -171,19 +171,30 @@ div[class*="st-key-flat_"] {{
 }}
 
 /* ---------------------------------------------------------------- 表单控件 */
+/* Streamlit 1.66 把边框画在外层容器上且宽度为 0，所以要命中 RootElement */
+[data-testid="stTextInputRootElement"],
+[data-testid="stTextAreaRootElement"],
+[data-testid="stNumberInputContainer"],
+[data-testid="stSelectbox"] > div > div {{
+  border: 1px solid var(--ms-line) !important;
+  border-radius: 9px !important;
+  background: #FBFCFE !important;
+  transition: border-color .15s, box-shadow .15s;
+}}
+[data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stSelectbox"] > div > div:focus-within {{
+  border-color: var(--ms-blue) !important;
+  box-shadow: 0 0 0 3px rgb(46 94 170 / 18%) !important;
+}}
 [data-testid="stTextArea"] textarea,
 [data-testid="stTextInput"] input,
 [data-testid="stNumberInput"] input {{
   border-radius: 9px !important;
-  border-color: var(--ms-line) !important;
-  background: #FBFCFE !important;
+  border: 0 !important;
+  background: transparent !important;
   color: var(--ms-ink) !important;
   font-size: 14px;
-}}
-[data-testid="stTextArea"] textarea:focus,
-[data-testid="stTextInput"] input:focus {{
-  border-color: var(--ms-blue) !important;
-  box-shadow: 0 0 0 3px rgb(46 94 170 / 18%) !important;
 }}
 [data-testid="stWidgetLabel"] p {{
   color: var(--ms-blue-dark) !important;
@@ -191,16 +202,17 @@ div[class*="st-key-flat_"] {{
   font-weight: 600 !important;
 }}
 [data-testid="stFileUploaderDropzone"] {{
-  border: 1px dashed #C7D6EC;
-  border-radius: 10px;
-  background: #FBFCFE;
-  padding: 8px 12px;
+  border: 1px dashed #C7D6EC !important;
+  border-radius: 10px !important;
+  background: #FBFCFE !important;
+  padding: 10px 12px;
 }}
 [data-testid="stFileUploaderDropzone"] button {{
   border-radius: 8px; border-color: var(--ms-line); color: var(--ms-blue-dark);
 }}
-[data-testid="stSelectbox"] div[data-baseweb="select"] > div {{
-  border-radius: 9px; border-color: var(--ms-line); background: #FBFCFE;
+[data-testid="stFileUploaderDropzoneInstructions"] {{
+  color: var(--ms-muted) !important;
+  font-size: 12px !important;
 }}
 
 /* ---------------------------------------------------------------- 折叠 / 表格 / 代码 */
@@ -222,6 +234,8 @@ div[class*="st-key-flat_"] {{
   font-size: 12px; white-space: nowrap;
 }}
 .ms-table td {{ padding: 8px 10px; border: 1px solid #E7EDF5; vertical-align: top; }}
+.ms-table th:first-child,
+.ms-table td:first-child {{ white-space: nowrap; }}
 .ms-table tbody tr:nth-child(even) {{ background: #FAFCFF; }}
 .ms-table tbody tr:last-child td {{ border-bottom: 1px solid #E7EDF5; }}
 
@@ -297,7 +311,7 @@ div[class*="st-key-flat_"] {{
 /* ---------------------------------------------------------------- 徽标 / 提示 */
 .ms-pill {{
   display: inline-block; padding: 2px 10px; border-radius: 20px;
-  font-size: 11px; font-weight: 700; white-space: nowrap;
+  margin-right: 4px; font-size: 11px; font-weight: 700; white-space: nowrap;
 }}
 .ms-pill.hr {{ background: #E8F0FF; color: var(--ms-blue); }}
 .ms-pill.tech {{ background: var(--ms-green-light); color: var(--ms-green); }}
