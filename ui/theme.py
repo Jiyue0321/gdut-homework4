@@ -114,9 +114,9 @@ div[class*="st-key-topnav"] [data-testid="stPageLink"] a {{
   align-items: center;
   justify-content: center;
   padding: 8px 18px;
-  border: 1px solid rgb(255 255 255 / 45%);
+  border: 1px solid rgb(255 255 255 / 55%);
   border-radius: 8px;
-  background: rgb(255 255 255 / 10%);
+  background: rgb(255 255 255 / 16%);
   color: #fff !important;
   text-decoration: none;
   white-space: nowrap;
@@ -130,7 +130,7 @@ div[class*="st-key-topnav"] [data-testid="stPageLink"] a p {{
   margin: 0;
 }}
 div[class*="st-key-topnav"] [data-testid="stPageLink"] a:hover {{
-  background: rgb(255 255 255 / 22%);
+  background: rgb(255 255 255 / 28%);
   border-color: #fff;
 }}
 div[class*="st-key-navlink_current"] a {{
