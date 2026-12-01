@@ -112,6 +112,14 @@ div[class*="st-key-navlink_current"] a p {{ color: var(--ms-blue-dark) !importan
 
 /* ---------------------------------------------------------------- 标题 */
 .ms-h1 {{ margin: 4px 0 2px; color: var(--ms-blue-dark); font-size: 22px; font-weight: 700; }}
+/* 页面里唯一用到 st.subheader 的是复盘报告标题，对齐 ms-h1 的字号与颜色 */
+[data-testid="stHeading"] h3,
+[data-testid="stMain"] h3 {{
+  color: var(--ms-blue-dark) !important;
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  margin: 4px 0 6px !important;
+}}
 .ms-sub {{ margin: 0; color: var(--ms-muted); font-size: 13px; }}
 .ms-h2 {{
   margin: 0 0 12px; padding-left: 10px;
@@ -154,20 +162,31 @@ div[class*="st-key-flat_"] {{
   box-shadow: none;
 }}
 .stButton > button:hover {{ border-color: #c7d6ec; background: #f4f8fe; color: var(--ms-blue-dark); }}
-.stButton > button[kind="primary"],
-.stButton > button[data-testid="stBaseButton-primary"],
-.stFormSubmitButton > button[kind="primary"],
-.stFormSubmitButton > button[data-testid="stBaseButton-primary"] {{
-  background: var(--ms-blue);
-  border-color: var(--ms-blue);
-  color: #fff;
+/* 主按钮：普通按钮是 kind=primary，表单里的提交按钮是 kind=primaryFormSubmit */
+button[kind="primary"],
+button[data-testid="stBaseButton-primary"],
+button[kind="primaryFormSubmit"],
+button[data-testid="stBaseButton-primaryFormSubmit"] {{
+  background: var(--ms-blue) !important;
+  border-color: var(--ms-blue) !important;
+  color: #fff !important;
 }}
-.stButton > button[kind="primary"]:hover,
-.stButton > button[data-testid="stBaseButton-primary"]:hover {{
-  background: var(--ms-blue-dark); border-color: var(--ms-blue-dark); color: #fff;
+button[kind="primary"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+button[kind="primaryFormSubmit"]:hover,
+button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+  background: var(--ms-blue-dark) !important;
+  border-color: var(--ms-blue-dark) !important;
+  color: #fff !important;
 }}
 .stButton > button:disabled, .stDownloadButton > button:disabled {{
   opacity: .55; background: var(--ms-surface); color: var(--ms-muted);
+}}
+/* 表单默认带边框，原型里没有，这里抹平 */
+[data-testid="stForm"] {{
+  border: 0;
+  padding: 0;
+  background: transparent;
 }}
 
 /* ---------------------------------------------------------------- 表单控件 */
@@ -263,6 +282,27 @@ div[class*="st-key-flat_"] {{
 .ms-stat .d {{ font-size: 11px; color: var(--ms-green); margin-top: 4px; }}
 .ms-stat .d.warn {{ color: #96641A; }}
 
+/* ---------------------------------------------------------------- 指标卡 */
+[data-testid="stMetric"] {{
+  background: #fff;
+  border: 1px solid var(--ms-line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 6px 20px rgb(31 59 110 / 8%);
+}}
+[data-testid="stMetricLabel"] p,
+[data-testid="stMetricLabel"] {{
+  color: var(--ms-muted) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}}
+[data-testid="stMetricValue"] {{
+  color: var(--ms-blue) !important;
+  font-size: 26px !important;
+  font-weight: 800 !important;
+  line-height: 1.3 !important;
+}}
+
 /* ---------------------------------------------------------------- 步骤条 / 进度条 */
 .ms-steps {{
   display: flex; gap: 8px; margin: 0 0 18px; padding: 10px;
@@ -295,6 +335,7 @@ div[class*="st-key-flat_"] {{
 
 /* ---------------------------------------------------------------- 题卡 / 轮次 */
 .ms-qcard {{
+  margin-bottom: 8px;
   padding: 16px 18px; border: 1px solid #CBD9EE; border-radius: 12px;
   background: linear-gradient(135deg, #F4F8FE, #fff);
 }}
