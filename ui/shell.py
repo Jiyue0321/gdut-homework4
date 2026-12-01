@@ -24,8 +24,6 @@ BRAND = (
     '<span class="s">MOCKSTAR · 模拟面试多智能体</span></span></div>'
 )
 
-TEAM_TAG = '<span class="ms-teamtag">有备而来队</span>'
-
 _pages: dict[str, st.Page] | None = None
 
 
@@ -45,19 +43,18 @@ def build_pages() -> dict[str, st.Page]:
 
 
 def topbar(active: str) -> None:
-    """顶部导航：左侧品牌，右侧三个胶囊链接（当前页白底蓝字），末尾团队标签。"""
+    """顶部导航：左侧品牌，右侧三个胶囊链接（当前页白底蓝字）。"""
     pages = build_pages()
     with st.container(key="topbar"):
-        brand, nav = st.columns([1, 1.35], vertical_alignment="center")
+        brand, nav = st.columns([1, 1.15], vertical_alignment="center")
         brand.markdown(BRAND, unsafe_allow_html=True)
         with nav, st.container(key="topnav"):
-            columns = st.columns([1, 1, 1, 0.62], vertical_alignment="center")
-            for column, (key, title, *_rest) in zip(columns[:3], PAGE_SPECS):
+            columns = st.columns([1, 1, 1], vertical_alignment="center")
+            for column, (key, title, *_rest) in zip(columns, PAGE_SPECS):
                 with column:
                     nav_key = "navlink_current" if key == active else f"navlink_{key}"
                     with st.container(key=nav_key):
                         st.page_link(pages[key], label=title)
-            columns[3].markdown(TEAM_TAG, unsafe_allow_html=True)
 
 
 def footer() -> None:

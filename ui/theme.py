@@ -80,17 +80,20 @@ div[class*="st-key-topbar"] > [data-testid="stVerticalBlock"] > [data-testid="st
 }}
 
 /* 品牌：白底方块 + 主副标题 */
+/* Streamlit 的 markdown 容器带 margin-bottom:-16px，会把两行品牌块撑到框外，
+   导致 align-items:center 按单行高度居中；顶栏内清零即可 */
+div[class*="st-key-topbar"] [data-testid="stMarkdownContainer"] {{ margin-bottom: 0 !important; }}
 .ms-brand {{ display: flex; align-items: center; gap: 10px; color: #fff; }}
 .ms-brand .mark {{
-  display: grid; place-items: center;
+  display: grid; place-items: center; flex: 0 0 32px;
   width: 32px; height: 32px; border-radius: 9px;
   background: #fff; color: var(--ms-blue);
-  font-size: 15px; font-weight: 800;
+  font-size: 15px; font-weight: 800; line-height: 1;
 }}
 .ms-brand .t {{ display: block; font-size: 18px; font-weight: 700; letter-spacing: .5px; line-height: 1.35; }}
 .ms-brand .s {{
   display: block; font-size: 11px; font-weight: 400;
-  color: #fff; opacity: .8; letter-spacing: 1px; line-height: 1.3;
+  color: #fff; opacity: .85; letter-spacing: 1px; line-height: 1.3;
 }}
 
 /* 导航行：靠右、按内容宽度排列 */
@@ -110,23 +113,25 @@ div[class*="st-key-topnav"] [data-testid="stPageLink"] a {{
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 16px;
-  border: 1px solid rgb(255 255 255 / 25%);
+  padding: 8px 18px;
+  border: 1px solid rgb(255 255 255 / 45%);
   border-radius: 8px;
-  background: transparent;
+  background: rgb(255 255 255 / 10%);
   color: #fff !important;
   text-decoration: none;
   white-space: nowrap;
-  transition: background .2s;
+  transition: background .2s, border-color .2s;
 }}
 div[class*="st-key-topnav"] [data-testid="stPageLink"] a p {{
   color: inherit !important;
-  font-size: 13px;
-  font-weight: 400;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .3px;
   margin: 0;
 }}
 div[class*="st-key-topnav"] [data-testid="stPageLink"] a:hover {{
-  background: rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 22%);
+  border-color: #fff;
 }}
 div[class*="st-key-navlink_current"] a {{
   background: #fff !important;
@@ -135,17 +140,6 @@ div[class*="st-key-navlink_current"] a {{
 div[class*="st-key-navlink_current"] a p {{
   color: var(--ms-blue-dark) !important;
   font-weight: 700 !important;
-}}
-.ms-teamtag {{
-  display: inline-block;
-  padding: 3px 8px;
-  border: 1px solid #D9A441;
-  border-radius: 5px;
-  background: var(--ms-amber-light);
-  color: #8A5A12;
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
 }}
 
 /* ---------------------------------------------------------------- 标题 */
