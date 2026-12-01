@@ -1,4 +1,7 @@
-"""面试报告页：总分、雷达、交叉拷问、改进建议与 Markdown 导出。"""
+"""复盘报告页：总分、雷达、交叉拷问、改进建议与导出。
+
+结论与导出是确定性结果；文字结论由模型生成，失败时可单独重试。
+"""
 
 from __future__ import annotations
 
@@ -7,25 +10,29 @@ from typing import Any
 import streamlit as st
 
 from agent.state import AGENT_LABELS
+from ui import components
 from ui.interview import radar_chart
 
 
 def render_report(session, tools, *, export_name: str = "面试复盘报告") -> None:
     data = session.report_data
+    st.markdown(components.steps(("录入简历与 JD", "模拟面试进行", "复盘报告"), 3), unsafe_allow_html=True)
     st.subheader("面试复盘报告")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3 = st.columns(3, gap="medium")
     col1.metric("加权总分", f"{data.get('overall_score', 0)} / 5")
-    col2.metric("面试用时题数", f"{len(session.turns)} 题")
-    col3.metric("结论", data.get("verdict", ""))
+    col2.metric("作答轮次", f"{len(session.turns)} 题", help="含追问")
+    col3.metric("面试结论", data.get("verdict", ""))
     if session.industry and session.industry != "通用":
         st.caption(f"目标行业：{session.industry}（面试官参考了该行业的题库题目）")
 
     measured = {name: float(v) for name, v in (data.get("dimensions") or {}).items()}
     figure = radar_chart(session.radar, measured)
     if figure is not None:
-        st.plotly_chart(figure, width='stretch')
-        st.caption("三条线分别为岗位要求、简历自评与面试实测；实测线明显低于要求的能力就是下一步要补的。")
+        with components.card("radar"):
+            st.markdown(components.h2("能力缺口雷达"), unsafe_allow_html=True)
+            st.plotly_chart(figure, width="stretch")
+            st.caption("三条线分别为岗位要求、简历评估与面试实测；实测线明显低于要求的能力就是下一步要补的。")
 
     if session.cross_exam:
         render_cross_exam(session.cross_exam)
@@ -41,40 +48,51 @@ def render_report(session, tools, *, export_name: str = "面试复盘报告") ->
 
     warnings = data.get("warnings") or []
     if warnings:
-        st.markdown("### 需要优先补强的能力")
-        for warning in warnings:
-            st.warning(warning)
+        with components.card("warnings"):
+            st.markdown(components.h2("需要优先补强的能力"), unsafe_allow_html=True)
+            for warning in warnings:
+                st.warning(warning)
 
     _render_export(session, tools, export_name)
 
 
 def _render_narrative(narrative: dict[str, Any]) -> None:
-    left, right = st.columns(2)
-    with left:
-        st.markdown("### 你的优势")
+    left, right = st.columns(2, gap="medium")
+    with left, components.card("strengths"):
+        st.markdown(components.h2("你的优势"), unsafe_allow_html=True)
         for item in narrative.get("strengths", []):
             st.markdown(f"- {item}")
-        st.markdown("### 待改进")
+        st.markdown(components.h2("待改进"), unsafe_allow_html=True)
         for item in narrative.get("improvements", []):
             st.markdown(f"- {item}")
-    with right:
-        st.markdown("### 行动清单")
+    with right, components.card("actions"):
+        st.markdown(components.h2("行动清单"), unsafe_allow_html=True)
         for index, item in enumerate(narrative.get("action_plan", []), start=1):
             st.markdown(f"{index}. {item}")
 
     sample = narrative.get("sample_answer")
     if sample:
-        st.markdown("### 参考答案示范")
-        st.info(sample)
+        with components.card("sample"):
+            st.markdown(components.h2("参考答案示范"), unsafe_allow_html=True)
+            st.info(sample)
 
 
 def render_cross_exam(cross_exam) -> None:
-    st.markdown("### 交叉拷问")
-    st.caption(f"三位面试官针对这道题独立打分："+cross_exam.question)
-    cols = st.columns(3)
-    for col, (agent, score) in zip(cols, cross_exam.scores.items()):
-        col.metric(AGENT_LABELS.get(agent, agent), f"{score.overall} / 5", help=score.comment)
-    st.success(f"综合中位数：{cross_exam.merged.overall} / 5 —— {cross_exam.merged.comment}")
+    with components.card("cross"):
+        st.markdown(components.h2("交叉拷问"), unsafe_allow_html=True)
+        st.caption("三位面试官针对这道题独立打分：" + cross_exam.question)
+        rows = [
+            (
+                components.agent_pill(agent) + " " + AGENT_LABELS.get(agent, agent),
+                f"{score.overall} / 5",
+                score.comment,
+            )
+            for agent, score in cross_exam.scores.items()
+        ]
+        rows.append(
+            ("<strong>综合中位数</strong>", f"<strong>{cross_exam.merged.overall} / 5</strong>", cross_exam.merged.comment)
+        )
+        st.markdown(components.table(["视角", "得分", "评语"], rows), unsafe_allow_html=True)
 
 
 def _render_export(session, tools, base_name: str) -> None:
@@ -84,28 +102,30 @@ def _render_export(session, tools, base_name: str) -> None:
     except Exception as exc:
         st.warning(f"报告导出暂不可用：{str(exc)[:120]}")
         return
-    left, right = st.columns(2)
-    left.download_button(
-        "下载复盘报告（Markdown）",
-        data=markdown.encode("utf-8"),
-        file_name=f"{base_name}.md",
-        mime="text/markdown",
-        width="stretch",
-    )
-    right.download_button(
-        "下载复盘报告（PDF）",
-        data=pdf,
-        file_name=f"{base_name}.pdf",
-        mime="application/pdf",
-        width="stretch",
-    )
-    if not _pdf_font_embedded(pdf):
-        st.caption(
-            "提示：本次 PDF 未内嵌中文字体，部分阅读器可能显示方块。"
-            "可改用 Markdown 版本，或联系部署者检查 `assets/fonts` 是否存在。"
+    with components.card("export"):
+        st.markdown(components.h2("导出报告"), unsafe_allow_html=True)
+        left, right = st.columns(2, gap="medium")
+        left.download_button(
+            "下载复盘报告（Markdown）",
+            data=markdown.encode("utf-8"),
+            file_name=f"{base_name}.md",
+            mime="text/markdown",
+            width="stretch",
         )
-    with st.expander("在页面上查看完整报告"):
-        st.markdown(markdown)
+        right.download_button(
+            "下载复盘报告（PDF）",
+            data=pdf,
+            file_name=f"{base_name}.pdf",
+            mime="application/pdf",
+            width="stretch",
+        )
+        if not _pdf_font_embedded(pdf):
+            st.caption(
+                "提示：本次 PDF 未内嵌中文字体，部分阅读器可能显示方块。"
+                "可改用 Markdown 版本，或联系部署者检查 `assets/fonts` 是否存在。"
+            )
+        with st.expander("在页面上查看完整报告"):
+            st.markdown(markdown)
 
 
 def _pdf_font_embedded(pdf: bytes) -> bool:
@@ -115,6 +135,6 @@ def _pdf_font_embedded(pdf: bytes) -> bool:
 
 def render_error(message: str) -> None:
     st.error(message)
-    if st.button("返回重新开始", width='stretch'):
+    if st.button("返回重新开始", width="stretch"):
         st.session_state.pop("session", None)
         st.rerun()
