@@ -5,3 +5,10 @@ maxUploadSize = 10
 [theme]
 base = "light"
 primaryColor = "#2E5EAA"
+backgroundColor = "#F5F7FA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2937"
+
+[client]
+showErrorDetails = true
+toolbarMode = "minimal"
