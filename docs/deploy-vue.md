@@ -31,8 +31,10 @@ Streamlit 侧已经提供入口页 `pages/2_Vue前端.py`，配置一个地址�
 | 方案 | 适用场景 | 成本 | 说明 |
 | --- | --- | --- | --- |
 | 本机双进程 | 开发、答辩现场 | 零 | `uvicorn` + `streamlit` 各起一个，Streamlit 默认嵌入 `127.0.0.1:8000` |
-| Render | 需要公网地址、能绑卡 | 免费额度 | 仓库已带 `Dockerfile` 与 `render.yaml`，一键 Blueprint |
-| Hugging Face Spaces（**无卡首选**） | 需要公网地址、不想绑卡 | 免费 | Docker SDK，仓库带模板与推送脚本，见 §5 |
+| **本机 + Cloudflare 临时隧道（无卡推荐）** | 需要公网地址、不想绑卡 | 零 | 电脑保持开机，地址临时但立即可用；见 §5 |
+| Render | 能绑卡、需要长期地址 | 免费额度 | 仓库已带 `Dockerfile` 与 `render.yaml`；若要求绑卡就跳过 |
+| Hugging Face Docker Space | 有 HF PRO | 付费 | Docker SDK 自 2025 年起需要 PRO，免费新账号不可用 |
+| Hugging Face Gradio ZeroGPU | 账号注册满 30 天 | 免费（限 2 个） | 新注册账号不满足条件，见 §6 |
 | 只部署 Streamlit | 只用主站 | 零 | Vue 页面不可用，属于预期行为 |
 
 > 不推荐把 Vue 的构建产物提交进仓库来「假装能显示」：没有后端时，开始面试、
@@ -65,8 +67,8 @@ npm.cmd --prefix frontend run build
 
 ## 4. Render 部署（公网，可能需要绑卡）
 
-> 如果注册或创建服务时要求绑定信用卡，不必勉强，直接跳到 §5 用 Hugging Face Spaces，
-> 功能完全一样且不需要绑卡。
+> 如果注册或创建服务时要求绑定信用卡，不必勉强，直接跳到 §5 用 Cloudflare 临时隧道，
+> 不需要任何账号或卡片。
 
 ### 4.1 创建服务
 
@@ -111,30 +113,92 @@ $env:VUE_APP_URL = "https://mockstar-interview.onrender.com"
 
 ---
 
-## 5. Hugging Face Spaces（不绑卡，推荐）
+## 5. 无卡方案：本机 FastAPI + Cloudflare 临时隧道
 
-Hugging Face 注册只需邮箱，免费 CPU 实例不需要信用卡。Space 用 Docker SDK，
-直接复用仓库根目录的 `Dockerfile`；`deploy/huggingface/README.md` 已写好
-`sdk: docker` 与 `app_port: 8000` 元数据。
+不需要注册、不需要绑卡，几分钟就能拿到一个公网 HTTPS 地址。限制是电脑必须保持开机，
+地址每次启动都会变，适合答辩演示和临时评审，不适合长期在线。
 
-### 5.1 创建 Space
+### 5.1 安装 cloudflared（一次性）
+
+```powershell
+winget install --id Cloudflare.cloudflared
+```
+
+安装后**重开一个终端**，执行 `cloudflared --version` 能输出版本即可。
+也可以从 <https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/>
+下载 Windows 版，把 `cloudflared.exe` 放到 PATH 里。
+
+### 5.2 一键启动
+
+```powershell
+.\scripts\serve_public.ps1
+```
+
+脚本会：
+
+1. 检查 `frontend/dist`，没有就先 `npm ci` + `npm run build`；
+2. 启动 `uvicorn interview_api:app`；
+3. 等 `/api/config` 返回 200 后，启动 `cloudflared tunnel --url http://127.0.0.1:8000`；
+4. 从日志里解析出 `https://xxxx.trycloudflare.com` 并打印。
+
+看到绿色地址后，把它写进 Streamlit Secrets：
+
+```toml
+VUE_APP_URL = "https://xxxx.trycloudflare.com"
+```
+
+重启 Streamlit，侧边栏「Vue前端」就能嵌入。**保持运行脚本的窗口打开**，关闭窗口或电脑休眠后地址失效。
+
+### 5.3 手动方式（脚本出问题时）
+
+```powershell
+# 终端一
+.\.venv\Scripts\python.exe -m uvicorn interview_api:app --host 127.0.0.1 --port 8000
+
+# 终端二
+cloudflared tunnel --url http://127.0.0.1:8000
+```
+
+终端二会打印一个 `trycloudflare.com` 地址，同样填进 `VUE_APP_URL`。
+
+### 5.4 注意事项
+
+- 地址是公开的，**拿到地址的人都能调用你的模型额度**；演示结束就按 `Ctrl+C` 关闭；
+- 免费隧道不保证稳定性，答辩前提前启动并完整走一遍；
+- 电脑休眠、断网、关闭脚本都会让地址失效，届时重新运行脚本、更新 Secrets 即可；
+- 如果只是本机演示，不需要隧道，直接按 §3 双进程启动即可。
+
+---
+
+## 6. Hugging Face Spaces（需要 PRO 或满 30 天的账号）
+
+> **先看这条**：Hugging Face 已经调整政策——Docker SDK 需要 PRO 付费计划；
+> 免费账号只能建 **Gradio Space**，且要求邮箱已验证、**账号注册满 30 天**，最多 2 个。
+> 新注册账号当天无法使用。如果不符合条件，直接用 §5 的临时隧道，不要在这里耗时间。
+>
+> 如果团队里有人已有 PRO 或满 30 天的账号，可以按下面的 Docker 流程部署。
+
+Space 用 Docker SDK，直接复用仓库根目录的 `Dockerfile`；
+`deploy/huggingface/README.md` 已写好 `sdk: docker` 与 `app_port: 8000` 元数据。
+
+### 6.1 创建 Space
 
 1. 注册 / 登录 <https://huggingface.co>；
 2. 打开 <https://huggingface.co/new-space>；
 3. 填写：
    - **Space name**：例如 `mockstar-interview`；
    - **License**：随便选；
-   - **SDK**：**Docker**；
-   - **Hardware**：**CPU basic · 2 vCPU · 16 GB · FREE**；
+   - **SDK**：**Docker**（如果这里提示需要付费，说明账号没有 PRO，回到 §5）；
+   - **Hardware**：**CPU basic · 2 vCPU · 16 GB**（PRO 下无小时费）；
    - **Visibility**：Public（Private 也能用，但嵌入和分享更麻烦）；
 4. 点 **Create Space**。
 
-### 5.2 创建访问令牌
+### 6.2 创建访问令牌
 
 打开 <https://huggingface.co/settings/tokens> → **New token** → 权限选 **Write** →
 复制 `hf_...` 开头的令牌（只显示一次）。
 
-### 5.3 推送代码
+### 6.3 推送代码
 
 在项目根目录执行（脚本只推送 git 已跟踪的内容，不会带上 `.env`、`.venv`、`node_modules`）：
 
@@ -148,7 +212,7 @@ $env:HF_TOKEN = "hf_你的令牌"
 Space 根目录的 `README.md`，然后强制推送到 Space 的 `main` 分支。Space 检测到推送后
 自动构建；以后每次部署重复执行即可。
 
-### 5.4 配置密钥
+### 6.4 配置密钥
 
 Space 页面 → **Settings → Variables and secrets**：
 
@@ -161,7 +225,7 @@ Space 页面 → **Settings → Variables and secrets**：
 
 保存后点 **Restart Space**。HF 的 Secret 会以环境变量形式注入容器，代码不需要改。
 
-### 5.5 验证与嵌入
+### 6.5 验证与嵌入
 
 - Space 页面右上角 **App** 打开的就是 Vue 界面；
 - 也可以直接访问 `https://<用户名>-<space名>.hf.space`（具体地址以 Space 页面
@@ -179,7 +243,7 @@ Space 页面 → **Settings → Variables and secrets**：
 
 ---
 
-## 6. 常见问题
+## 7. 常见问题
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
@@ -190,10 +254,12 @@ Space 页面 → **Settings → Variables and secrets**：
 | 端口不对 / 健康检查失败 | 容器端口与平台不一致 | 本项目统一用 8000；HF 由 `deploy/huggingface/README.md` 的 `app_port: 8000` 指定 |
 | HF Space 构建失败 | 根目录 README 缺少 `sdk: docker` | 用 `scripts/deploy_hf.ps1` 推送，它会写入正确的 Space README |
 | HF 页面能开但没样式 | 前端未构建或被 `.dockerignore` 排除 | 检查 Docker 构建日志里 `vite build` 是否成功 |
+| `trycloudflare.com` 地址打不开 | 脚本窗口被关闭 / 电脑休眠 / 网络断开 | 重新运行 `scripts/serve_public.ps1`，更新 `VUE_APP_URL` |
+| 隧道地址每次都不一样 | Quick Tunnel 的特性 | 临时演示可接受；需要固定地址就换 Render 或 HF PRO |
 
 ---
 
-## 7. 与主站的关系
+## 8. 与主站的关系
 
 - 两套界面共用 `agent/` 与 `mcp_server/`，评分与编排逻辑完全一致；
 - Streamlit 主站保持为稳定入口，Vue 版是 Beta 主界面候选；

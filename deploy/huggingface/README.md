@@ -16,4 +16,4 @@ license: mit
 - 服务入口：`/`（Vue 构建产物）
 - 健康检查：`/api/config`
 - 接口文档：`/docs`
-- 部署说明：仓库 `docs/deploy-vue.md` §5
+- 部署说明：仓库 `docs/deploy-vue.md` §6

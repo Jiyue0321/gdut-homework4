@@ -419,7 +419,7 @@ agent/ + mcp_server/（与 Streamlit 主站完全同源）
 | D3 | 未构建时根路径 404 | `dist/` 不入库，FastAPI 仅在 `dist/index.html` 存在时挂载静态页 | README 已把 `npm ci && npm run build` 写进启动步骤；演示脚本加前置检查 |
 | D4 | 两套界面并存易混淆 | Streamlit 主站 + Vue 原型版同时在线 | 演示时明确「主站 = 稳定入口，Vue = Beta 主界面候选」，共用同一后端 |
 | D5 | 覆盖率口径容易漂移 | 本次新增 `interview_api.py` 后 CI 与 README 都需同步 | CI 已加 `--cov=interview_api`，文档数字按同一命令复算 |
-| D6 | Vue 版在 Streamlit Cloud 上不可见 | Streamlit 只执行 `app.py`，不会启动 FastAPI；`frontend/dist` 也不入库 | 已加 `pages/2_Vue前端.py`（iframe + 探活）、`Dockerfile`、`render.yaml`、HF Space 模板与推送脚本、`docs/deploy-vue.md`；云端配置 `VUE_APP_URL` 后可见 |
+| D6 | Vue 版在 Streamlit Cloud 上不可见 | Streamlit 只执行 `app.py`，不会启动 FastAPI；`frontend/dist` 也不入库 | 已加 `pages/2_Vue前端.py`（iframe + 探活）、`scripts/serve_public.ps1`（Cloudflare 临时隧道）、`Dockerfile`、`render.yaml`、HF Space 模板与推送脚本、`docs/deploy-vue.md`；云端配置 `VUE_APP_URL` 后可见 |
 
 ### 10.6 对冲刺目标的更新
 
@@ -428,8 +428,9 @@ agent/ + mcp_server/（与 Streamlit 主站完全同源）
 - **新增 G10**：Vue 可构建、可连本地 FastAPI 跑通含追问与导出的完整面试，**已达成**；
 - **G5** 仍为部分达成：`v0.9.0` tag 在远端，Release 正文与 `v1.0.0` 待冲刺末补齐；
 - **G9** 仍待前后端双签，`docs/prototype-api.md` 已是 V1.1；
-- **D6 已给出可执行修复**：Streamlit 侧新增「Vue前端」入口，FastAPI 侧提供 Dockerfile 与
-  Render 模板；配好 `VUE_APP_URL` 即可在 Streamlit 内显示，未配置时页面会说明原因。
+- **D6 已给出可执行修复**：Streamlit 侧新增「Vue前端」入口；无卡可用
+  `scripts/serve_public.ps1` 起 Cloudflare 临时隧道，有卡/有 PRO 再用 Render 或 HF；
+  配好 `VUE_APP_URL` 即可在 Streamlit 内显示，未配置时页面会说明原因。
 
 ### 10.7 博客可直接取用的素材
 

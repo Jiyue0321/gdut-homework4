@@ -67,7 +67,9 @@ else:
         ".\\\\.venv\\\\Scripts\\\\python.exe -m uvicorn interview_api:app --host 127.0.0.1 --port 8000\n"
         "```\n\n"
         "Streamlit Cloud 上请改用独立部署的地址：在应用 Secrets 中设置 "
-        "`VUE_APP_URL = \"https://你的服务地址\"`，步骤见 `docs/deploy-vue.md`。"
+        "`VUE_APP_URL = \"https://你的服务地址\"`。没有公网后端时，"
+        "可在本机运行 `scripts/serve_public.ps1` 起一个 Cloudflare 临时隧道，"
+        "步骤见 `docs/deploy-vue.md` §5。"
     )
 
 with st.expander("为什么不能只部署 Streamlit？", expanded=not ok):
