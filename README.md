@@ -67,8 +67,7 @@ Streamlit 界面（5 步向导）
 | `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
 | `Dockerfile` / `render.yaml` | Vue + FastAPI 的一体化镜像与 Render 部署模板，见 [部署说明](docs/deploy-vue.md) |
 | `tests/` | 单元测试与 golden 集成测试 |
-| `scripts/` | 真实模型冒烟、HF Space 部署、Cloudflare 临时隧道三个脚本 |
-| `deploy/` | Hugging Face Space 的 README 模板（Docker SDK，需要 PRO） |
+| `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
 | `docs/` | 需求、设计、冲刺复盘、稳定性验证、原型接口约定 |
 | `workspace/` | 导出的面试报告（沙箱目录） |
 
@@ -108,8 +107,7 @@ npm.cmd --prefix frontend run build
 
 **在 Streamlit 里查看 Vue**：主站侧边栏新增「Vue前端」页。本机同时启动 `uvicorn` 后，
 该页默认嵌入 `http://127.0.0.1:8000`；云端则在 Streamlit Secrets 配置
-`VUE_APP_URL = "https://你的服务地址"`。不想绑卡时可用 `scripts/serve_public.ps1`
-起一个 Cloudflare 临时隧道，完整步骤见 [Vue 版部署说明](docs/deploy-vue.md)。
+`VUE_APP_URL = "https://你的服务地址"`，完整步骤见 [Vue 版部署说明](docs/deploy-vue.md)。
 
 开发 Vue 时，可以保持 Python 服务运行，在另一个终端从项目根目录执行 `npm.cmd --prefix frontend run dev`，然后访问 <http://127.0.0.1:5173>。Vite 将 `/api` 请求转发到 8000 端口。接口文档在 <http://127.0.0.1:8000/docs>。
 
@@ -194,13 +192,8 @@ docker build -t mockstar .
 docker run --rm -p 8000:8000 --env-file .env mockstar
 ```
 
-- **无卡临时方案（推荐先试）**：本机启动 `uvicorn`，再运行
-  `.\scripts\serve_public.ps1`，用 Cloudflare Quick Tunnel 得到一个 `trycloudflare.com`
-  地址，写进 `VUE_APP_URL` 即可；不需要注册、不需要绑卡，电脑保持开机即可；
-- Render：Dashboard → New → Blueprint → 选择本仓库，填 `OPENAI_API_KEY`；
-  若注册时强制绑卡，跳过；
-- Hugging Face Spaces：Docker SDK **需要 PRO**；免费新账号不可用。有 PRO 时可用
-  `deploy/huggingface/README.md` 与 `scripts/deploy_hf.ps1` 一条命令部署；
+- Render：Dashboard → New → Blueprint → 选择本仓库，填 `OPENAI_API_KEY` 即可；
+- Hugging Face Spaces：选 Docker SDK，设 `app_port: 8000`；
 - 部署完成后把地址写入 Streamlit Secrets 的 `VUE_APP_URL`，主站侧边栏「Vue前端」会自动嵌入。
 
 完整步骤、验证清单与常见问题见 [Vue 版部署说明](docs/deploy-vue.md)。
@@ -222,7 +215,7 @@ docker run --rm -p 8000:8000 --env-file .env mockstar
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
 | [原型后台接口约定](docs/prototype-api.md) | 后台各页数据来源、Alpha 只读实现记录与 Beta 持久化 A 计划 |
 | [原型说明](prototype/README.md) | 打开方式、技术栈、演示数据边界、答辩截图与录屏清单 |
-| [Vue 版部署说明](docs/deploy-vue.md) | Streamlit 看不到 Vue 的原因、无卡临时隧道、Render / HF 部署 |
+| [Vue 版部署说明](docs/deploy-vue.md) | 为什么 Streamlit 看不到 Vue、Render / HF / 本机三种部署方式 |
 | [v0.9.0 Release 正文](docs/release-notes-v0.9.0.md) | Alpha 基线版本的发布说明 |
 
 设计说明书（系统设计 34 页、数据库设计 24 页）见 `docs/` 下两份 PDF。
