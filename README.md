@@ -4,7 +4,7 @@
 
 > 粘贴一份简历和一份岗位 JD（或直接上传 PDF），让 HR、技术、压力三位 AI 面试官轮流发难。
 
-**在线体验**：<https://interview-agent-test.streamlit.app>
+**[在线体验](https://gdut-homework4.vercel.app/)**（Vue · Vercel） · [打开 Streamlit 版](https://interview-agent-test.streamlit.app/)
 
 > 主站就是一个完整的 Streamlit 应用，顶部三个视图：**前台应用 / 后台管理 / 交互与规则说明**，
 > 界面按 `prototype/index.html` 重做。部署只需要 `streamlit run app.py` 一个进程，
