@@ -38,23 +38,23 @@
 
 ## 架构
 
-```mermaid
-flowchart TB
-    Vue["Vue 3 界面 · Vercel"]
-    subgraph Cloud["Streamlit Cloud · Python 服务"]
-        API["FastAPI · interview_api.py"]
-        Streamlit["Streamlit 界面 · app.py"]
-        Engine["面试编排器 · agent/orchestrator.py"]
-        Tools["题库、评分聚合和报告导出 · LocalTools / MCPTools"]
-        API --> Engine
-        Streamlit --> Engine
-        Engine --> Tools
-    end
-    Vue -->|Vercel 转发 /api 请求| API
-    Engine -->|agent/llm.py| Model["模型服务 · OpenAI 兼容接口"]
+```
+Streamlit 界面（顶部三视图：前台 / 后台 / 规则）
+  ├─ ui/theme.py                    设计令牌 + 全局样式（唯一 CSS 出口）
+  ├─ ui/shell.py                    路由表、顶部导航、页脚
+  ├─ ui/front.py                    录入 → 面试 → 复盘的流程编排
+  └─ agent/orchestrator.py          确定性状态机：阶段流转、题量上限、评分聚合
+       ├─ agent/agents/*            无状态智能体：简历分析 / 岗位分析 / 面试官 / 评估 / 报告
+       ├─ agent/llm.py              结构化 JSON 输出（OpenAI 兼容接口）
+       └─ agent/tools.py            ToolProvider ─┬─ LocalTools（进程内直调）
+                                                  └─ MCPTools（stdio 子进程）
+                                                       └─ mcp_server/interview_server.py
+                                                          确定性工具：缺口匹配、抽题、
+                                                          评分聚合、报告渲染（MD/PDF）
 ```
 
-编排器通过 `agent/agents/` 分析简历和岗位、生成问题和追问、评分并生成复盘建议。程序控制题量和阶段流转，并将模型给出的维度分按规则加权、裁剪和合并。
+设计取向：**智能体的自主性用在提问与追问，关键流程由代码保证可复现、可测试。**
+评分不交给模型自由发挥——大模型产出 rubric 与维度分，加权、裁剪、交叉合并全部由确定性代码完成。
 
 ## 目录
 
