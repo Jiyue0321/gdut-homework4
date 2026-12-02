@@ -25,6 +25,9 @@ def test_streamlit_mount_serves_api_alongside_original_home(monkeypatch):
         assert config.headers["cache-control"] == "no-store"
         assert "configured" in config.json()
         assert client.get("/mockstar/").status_code == 404
+        invalid = client.post(f"/mockstar/api/interviews/{uuid4()}/answers", json={})
+        assert invalid.status_code == 400
+        assert invalid.json()["detail"] == "请求参数无效，请检查输入内容及长度。"
 
 
 @pytest.fixture

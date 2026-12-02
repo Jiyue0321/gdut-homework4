@@ -181,7 +181,7 @@ def snapshot(entry: Entry) -> dict:
     }
 
 
-def create_app(*, serve_frontend: bool = True) -> FastAPI:
+def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) -> FastAPI:
     interviews = Interviews()
 
     @asynccontextmanager
@@ -201,6 +201,10 @@ def create_app(*, serve_frontend: bool = True) -> FastAPI:
         route_path = request.url.path.removeprefix(request.scope.get("root_path", ""))
         if route_path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+            if streamlit_cloud and response.status_code in {415, 422}:
+                # Community Cloud replaces these client errors with a generic 500.
+                # Keep the JSON detail and use Bad Request on the hosted mount.
+                response.status_code = 400
         return response
 
     @application.get("/api/config")

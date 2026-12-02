@@ -30,7 +30,7 @@ else:
 
     from interview_api import create_app
 
-    interview_api = create_app(serve_frontend=False)
+    interview_api = create_app(serve_frontend=False, streamlit_cloud=True)
 
     @asynccontextmanager
     async def api_lifespan(_app: st.App):
