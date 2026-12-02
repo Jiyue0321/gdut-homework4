@@ -65,6 +65,8 @@ Streamlit 界面（顶部三视图：前台 / 后台 / 规则）
 | `agent/` | 编排器、智能体、LLM 封装、确定性工具客户端、语音接口 |
 | `mcp_server/` | MCP 工具服务、评分函数、题库、路径沙箱 |
 | `prototype/` | 高保真界面原型，单文件静态页，见 [prototype/README.md](prototype/README.md) |
+| `frontend/` | 按原型实现的 Vue 3 界面 |
+| `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
 | `tests/` | 单元测试与 golden 集成测试 |
 | `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
 | `docs/` | 需求、设计、冲刺复盘、稳定性验证、原型接口约定 |
@@ -98,6 +100,47 @@ streamlit run app.py
 
 界面样式全部来自 `ui/theme.py`：主色 `#2E5EAA`、卡片 14px 圆角、顶栏渐变。
 需要改配色时只改这一个文件，页面代码不用动。
+
+### Vue 版 AI 面试
+
+需要 Python 3.13 或 3.14、Node.js 24，以及一个项目支持的模型 API Key。在项目根目录的 `.env` 中设置服务地址、模型名称和 `OPENAI_API_KEY`。已有 `.env` 时直接编辑，首次配置可从 `.env.example` 复制。
+
+在项目根目录执行以下命令。已有 `.venv` 可以跳过创建虚拟环境。
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn interview_api:app --host 127.0.0.1 --port 8000
+```
+
+打开 <http://127.0.0.1:8000>。Vue 支持简历和 JD 文件导入、真实 AI 出题与评分、追问、交叉拷问、复盘报告和 Markdown / PDF 导出。后台可查看题库、当前配置及本场模型与工具日志。模型密钥由 Python 读取。
+
+开发 Vue 时，可以保持 Python 服务运行，在另一个终端从项目根目录执行 `npm.cmd --prefix frontend run dev`，然后访问 <http://127.0.0.1:5173>。Vite 将 `/api` 请求转发到 8000 端口。接口文档在 <http://127.0.0.1:8000/docs>。
+
+会话保存在 Python 进程内，当前标签页刷新可继续。结束会话、重启服务或空闲超过一小时后，需要重新开始面试。Python 服务使用单个进程保存会话。
+
+#### Vue 与 Python 的接口
+
+| 操作 | API | Python 服务负责 |
+| --- | --- | --- |
+| 读取配置与题库 | `GET /api/config` 和 `GET /api/questions` | 返回有效的配置、行业及项目题库 |
+| 导入文件 | `POST /api/documents/extract?filename=…` | 解析 PDF、TXT 和 Markdown，返回可编辑文字 |
+| 开始与恢复 | `PUT` 和 `GET /api/interviews/{id}` | 分析简历与 JD，返回当前题目、评分标准和进度 |
+| 提交回答 | `POST /api/interviews/{id}/answers` | 验证作答，评分、追问、推进面试并生成报告 |
+| 重试 | `POST /api/interviews/{id}/retry` | 从失败的出题、交叉拷问或复盘阶段继续 |
+| 下载 | `GET /api/interviews/{id}/report/{format}` | 从同一份报告数据渲染 Markdown 或 PDF |
+| 结束面试 | `DELETE /api/interviews/{id}` | 清理会话及预取资源 |
+
+Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试需要带最新的 `revision`，服务端发现进度已更新时返回 `409`，读取最新会话后即可继续。
+
+#### 部署 Vue 到 Vercel
+
+将 Vercel 项目的根目录设为 `frontend`。项目会按 `frontend/vercel.json` 构建 Vue 并将
+`/api/*` 转发到 Streamlit Cloud 上的 `/mockstar/api/*`。Streamlit Cloud 继续以
+`app.py` 为入口，通过应用 Secrets 读取模型密钥。更新后端后，可通过 Vercel 站点的
+`/api/config` 检查接口是否返回 JSON，随后从 Vue 页面验证面试流程。
 
 ## 测试
 
