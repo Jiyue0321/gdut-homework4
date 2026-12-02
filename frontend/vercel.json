@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://interview-agent-test.streamlit.app/mockstar/api/:path*"
+      "destination": "https://interview-agent-test.streamlit.app/~/+/mockstar/api/:path*"
     }
   ]
 }

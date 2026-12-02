@@ -138,7 +138,7 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 #### 部署 Vue 到 Vercel
 
 将 Vercel 项目的根目录设为 `frontend`。项目会按 `frontend/vercel.json` 构建 Vue 并将
-`/api/*` 转发到 Streamlit Cloud 上的 `/mockstar/api/*`。Streamlit Cloud 继续以
+`/api/*` 转发到 Streamlit Cloud 上的 `/~/+/mockstar/api/*`。Streamlit Cloud 继续以
 `app.py` 为入口，通过应用 Secrets 读取模型密钥。更新后端后，可通过 Vercel 站点的
 `/api/config` 检查接口是否返回 JSON，随后从 Vue 页面验证面试流程。
 
