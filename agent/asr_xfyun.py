@@ -50,7 +50,7 @@ def build_url(app_id: str, api_key: str, api_secret: str, *, date: str | None = 
     digest = hmac.new(api_secret.encode("utf-8"), origin.encode("utf-8"), hashlib.sha256).digest()
     signature = base64.b64encode(digest).decode("ascii")
     credentials = (
-        f'api_key="{app_id}", algorithm="hmac-sha256", '
+        f'api_key="{api_key}", algorithm="hmac-sha256", '
         f'headers="host date request-line", signature="{signature}"'
     )
     authorization = base64.b64encode(credentials.encode("utf-8")).decode("ascii")

@@ -1,0 +1,189 @@
+"""持久化层的单元测试：Turso 的 HTTP 交互全部打桩。"""
+
+from __future__ import annotations
+
+import pytest
+
+from agent.config import StoreConfig
+from agent.store import (
+    AnswerRecord,
+    InterviewRecord,
+    MemoryStore,
+    NullStore,
+    StoreError,
+    TursoStore,
+    build_store,
+    decode,
+    encode,
+    statement,
+)
+
+
+class FakeResponse:
+    def __init__(self, status_code: int = 200, body: dict | None = None, text: str = "") -> None:
+        self.status_code = status_code
+        self._body = body
+        self.text = text
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("not json")
+        return self._body
+
+
+def ok_result(rows: list[list[dict]] | None = None) -> dict:
+    return {
+        "results": [
+            {"type": "ok", "response": {"type": "execute", "result": {"rows": rows or []}}},
+            {"type": "ok", "response": {"type": "close"}},
+        ]
+    }
+
+
+def test_encode_covers_supported_types():
+    assert encode(None) == {"type": "null"}
+    assert encode(True) == {"type": "integer", "value": "1"}
+    assert encode(7) == {"type": "integer", "value": "7"}
+    assert encode(1.5) == {"type": "real", "value": "1.5"}
+    assert encode(b"hi")["type"] == "blob"
+    assert encode("文本") == {"type": "text", "value": "文本"}
+
+
+def test_decode_roundtrip():
+    assert decode(encode(3)) == 3
+    assert decode(encode(2.5)) == 2.5
+    assert decode(encode("x")) == "x"
+    assert decode(None) is None
+
+
+def test_statement_wraps_args():
+    assert statement("select ?", (1, "a"))["args"] == [
+        {"type": "integer", "value": "1"},
+        {"type": "text", "value": "a"},
+    ]
+
+
+def test_memory_store_upserts_and_keeps_created_at():
+    store = MemoryStore()
+    store.save_interview(InterviewRecord(id="a", phase="interview", created_at="t0", updated_at="t0"))
+    store.save_interview(InterviewRecord(id="a", phase="report", created_at="t1", updated_at="t1"))
+    [item] = store.history()
+    assert item["phase"] == "report"
+    assert item["created_at"] == "t0"
+    assert item["updated_at"] == "t1"
+
+
+def test_memory_store_sorts_history_and_honours_limit():
+    store = MemoryStore()
+    for index in range(3):
+        store.save_interview(InterviewRecord(id=str(index), updated_at=f"2026-12-0{index + 1}"))
+    assert [item["id"] for item in store.history(limit=2)] == ["2", "1"]
+    assert len(store.history()) == 3
+
+
+def test_memory_store_keeps_answers_per_interview():
+    store = MemoryStore()
+    store.save_answer(AnswerRecord(interview_id="a", index=1, score=4))
+    store.save_answer(AnswerRecord(interview_id="a", index=0, score=2))
+    store.save_answer(AnswerRecord(interview_id="b", index=0, score=5))
+    assert [record.index for record in store.records("a")] == [0, 1]
+    assert len(store.records("b")) == 1
+
+
+def test_null_store_is_a_no_op():
+    store = NullStore()
+    store.save_interview(InterviewRecord(id="a"))
+    store.save_answer(AnswerRecord(interview_id="a", index=0))
+    assert store.history() == []
+    assert store.name == "none"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("libsql://db-org.turso.io", "https://db-org.turso.io/v2/pipeline"),
+        ("https://db-org.turso.io/", "https://db-org.turso.io/v2/pipeline"),
+        ("https://db-org.turso.io/v2/pipeline", "https://db-org.turso.io/v2/pipeline"),
+    ],
+)
+def test_turso_endpoint_normalises_scheme(url, expected):
+    assert TursoStore(url, "tok").endpoint() == expected
+
+
+def test_turso_execute_posts_pipeline(monkeypatch):
+    captured = {}
+
+    def fake_post(url, data=None, headers=None, timeout=None):
+        captured.update(url=url, data=data, headers=headers, timeout=timeout)
+        return FakeResponse(body=ok_result([[{"type": "integer", "value": "1"}]]))
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("libsql://db-org.turso.io", "tok")
+    [result] = store.execute([statement("select 1")])
+    assert result["rows"] == [[{"type": "integer", "value": "1"}]]
+    assert captured["url"] == "https://db-org.turso.io/v2/pipeline"
+    assert captured["headers"]["Authorization"].endswith("tok")
+
+
+def test_turso_execute_turns_vendor_error_into_store_error(monkeypatch):
+    body = {"results": [{"type": "error", "error": {"message": "bad sql"}}]}
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=body))
+    with pytest.raises(StoreError, match="bad sql"):
+        TursoStore("https://db.turso.io", "tok").execute([statement("select 1")])
+
+
+def test_turso_execute_reports_http_and_network_errors(monkeypatch):
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(status_code=401))
+    with pytest.raises(StoreError, match="HTTP 401"):
+        TursoStore("https://db.turso.io", "tok").execute([statement("select 1")])
+
+    class Boom(Exception):
+        pass
+
+    import requests
+
+    def raise_error(*_a, **_k):
+        raise requests.RequestException("offline")
+
+    monkeypatch.setattr("requests.post", raise_error)
+    with pytest.raises(StoreError, match="无法连接 Turso"):
+        TursoStore("https://db.turso.io", "tok").execute([statement("select 1")])
+
+
+def test_turso_creates_schema_only_once(monkeypatch):
+    calls = []
+
+    def fake_post(*_a, **_k):
+        calls.append(1)
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.save_interview(InterviewRecord(id="a"))
+    store.save_interview(InterviewRecord(id="b"))
+    assert len(calls) == 3  # 1 次建表 + 2 次 upsert
+
+
+def test_turso_history_reads_rows(monkeypatch):
+    row = [
+        {"type": "text", "value": "a"},
+        {"type": "text", "value": "t0"},
+        {"type": "text", "value": "t1"},
+        {"type": "text", "value": "后端"},
+        {"type": "text", "value": "互联网后端"},
+        {"type": "text", "value": "report"},
+        {"type": "integer", "value": "6"},
+        {"type": "integer", "value": "5"},
+        {"type": "real", "value": "4.2"},
+        {"type": "text", "value": "达标"},
+    ]
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=ok_result([row])))
+    [item] = TursoStore("https://db.turso.io", "tok").history(5)
+    assert item["id"] == "a"
+    assert item["answered"] == 5
+    assert item["overall_score"] == 4.2
+
+
+def test_build_store_degrades_without_configuration():
+    assert isinstance(build_store(StoreConfig()), NullStore)
+    assert isinstance(build_store(StoreConfig("https://db.turso.io", "tok")), TursoStore)

@@ -1,6 +1,6 @@
 """配置读取的单元测试。"""
 
-from agent.config import LLMConfig
+from agent.config import LLMConfig, load_store_config, load_voice_config
 
 
 def _config(api_key: str) -> LLMConfig:
@@ -22,3 +22,38 @@ def test_key_with_whitespace_is_unconfigured():
 
 def test_empty_key_is_unconfigured():
     assert not _config("").configured
+
+def test_voice_config_reads_environment(monkeypatch):
+    monkeypatch.setenv("VOICE" + "_ENABLED", "true")
+    monkeypatch.setenv("XFYUN_APP_ID", "app")
+    monkeypatch.setenv("XFYUN_API_KEY", "key")
+    monkeypatch.setenv("XFYUN_API_SECRET", "secret")
+    monkeypatch.setenv("XFYUN_ASR_LANGUAGE", "en_us")
+    config = load_voice_config()
+    assert config.available and config.configured
+    assert config.language == "en_us"
+
+
+def test_voice_config_respects_switch(monkeypatch):
+    monkeypatch.setenv("VOICE" + "_ENABLED", "false")
+    monkeypatch.setenv("XFYUN_APP_ID", "app")
+    monkeypatch.setenv("XFYUN_API_KEY", "key")
+    monkeypatch.setenv("XFYUN_API_SECRET", "secret")
+    config = load_voice_config()
+    assert not config.enabled
+    assert config.configured
+    assert not config.available
+
+
+def test_store_config_needs_both_fields(monkeypatch):
+    monkeypatch.setenv("TURSO_DATABASE_URL", "https://db.turso.io")
+    monkeypatch.setenv("TURSO_AUTH" + "_TOKEN", "")
+    assert not load_store_config().configured
+    monkeypatch.setenv("TURSO_AUTH" + "_TOKEN", "tok")
+    assert load_store_config().configured
+
+
+def test_store_config_defaults_to_empty(monkeypatch):
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH" + "_TOKEN", raising=False)
+    assert not load_store_config().configured

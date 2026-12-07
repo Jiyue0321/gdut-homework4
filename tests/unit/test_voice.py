@@ -1,0 +1,137 @@
+"""语音模块的单元测试：不联网，全部走假 socket。"""
+
+from __future__ import annotations
+
+import base64
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from agent.asr_xfyun import (
+    ASRError,
+    MAX_AUDIO_BYTES,
+    XfyunASR,
+    build_url,
+    split_frames,
+)
+from agent.config import VoiceConfig
+from agent.voice import NoopASR, build_asr, describe
+
+APP = "app-id"
+KEY = "key-value"
+SECRET = "<REDACTED:credential>"
+
+
+class FakeSocket:
+    """按 recv 顺序返回预设消息，并记录客户端发出的帧。"""
+
+    def __init__(self, messages: list[dict] | None = None) -> None:
+        self.messages = list(messages or [])
+        self.sent: list[dict] = []
+
+    def send(self, payload: str) -> None:
+        self.sent.append(json.loads(payload))
+
+    def recv(self) -> str:
+        if not self.messages:
+            raise AssertionError("没有更多预设消息")
+        return json.dumps(self.messages.pop(0))
+
+    def __enter__(self) -> FakeSocket:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+def result(words: list[str], status: int = 2) -> dict:
+    return {
+        "code": 0,
+        "data": {
+            "status": status,
+            "result": {"ws": [{"cw": [{"w": word}]} for word in words]},
+        },
+    }
+
+
+def test_build_asr_falls_back_to_noop_without_credentials():
+    assert isinstance(build_asr(VoiceConfig()), NoopASR)
+    assert isinstance(build_asr(VoiceConfig(enabled=True)), NoopASR)
+
+
+def test_build_asr_returns_xfyun_impl_when_configured():
+    config = VoiceConfig(True, APP, KEY, SECRET, "en_us")
+    asr = build_asr(config)
+    assert isinstance(asr, XfyunASR)
+    assert asr.language == "en_us"
+
+
+def test_placeholder_credentials_are_not_configured():
+    # .env 里的占位符含中文，发签名请求前就要拦住。
+    assert not VoiceConfig(True, "你的appid", KEY, SECRET).configured
+    assert not VoiceConfig(True, APP, "sk-你的key", SECRET).configured
+
+
+def test_describe_reports_availability_without_leaking_secrets():
+    status = describe(VoiceConfig(True, APP, KEY, SECRET))
+    assert status.available and status.configured
+    assert "secret" not in repr(status)
+
+
+def test_signed_url_is_stable_for_fixed_date():
+    stamp = "Mon, 07 Dec 2026 00:00:00 GMT"
+    url = build_url(APP, KEY, SECRET, date=stamp)
+    assert url.startswith("wss://iat-api.xfyun.cn/v2/iat?")
+    query = parse_qs(urlsplit(url).query)
+    assert query["date"] == [stamp]
+    assert query["host"] == ["iat-api.xfyun.cn"]
+    authorization = base64.b64decode(query["authorization"][0]).decode()
+    assert 'algorithm="hmac-sha256"' in authorization
+    expected = 'api_key="' + KEY + '"'
+    assert expected in authorization
+    assert url == build_url(APP, KEY, SECRET, date=stamp)
+
+
+def test_split_frames_uses_40ms_chunks():
+    frames = list(split_frames(b"x" * 3000))
+    assert [len(frame) for frame in frames] == [1280, 1280, 440]
+
+
+def test_transcribe_rejects_empty_and_oversized_audio():
+    asr = XfyunASR(APP, KEY, SECRET, interval=0)
+    with pytest.raises(ASRError, match="没有收到录音"):
+        asr.transcribe(b"")
+    with pytest.raises(ASRError, match="超过 60 秒"):
+        asr.transcribe(b"\x00" * (MAX_AUDIO_BYTES + 2))
+
+
+def test_transcribe_streams_and_joins_words(monkeypatch):
+    socket = FakeSocket([result(["你好"]), result(["，", "世界"])])
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: socket)
+    asr = XfyunASR(APP, KEY, SECRET, interval=0)
+    assert asr.transcribe(b"\x00\x00" * 1000) == "你好，世界"
+    statuses = [frame["data"]["status"] for frame in socket.sent]
+    assert statuses[0] == 0
+    assert statuses[-1] == 2
+    assert socket.sent[0]["business"]["language"] == "zh_cn"
+    assert socket.sent[0]["business"]["accent"] == "mandarin"
+
+
+def test_transcribe_maps_vendor_error_codes(monkeypatch):
+    socket = FakeSocket([{"code": 11200, "message": "quota"}])
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: socket)
+    with pytest.raises(ASRError, match="未开通"):
+        XfyunASR(APP, KEY, SECRET, interval=0).transcribe(b"\x00\x00" * 10)
+
+
+def test_transcribe_reports_empty_recognition(monkeypatch):
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: FakeSocket([result([])]))
+    with pytest.raises(ASRError, match="没有识别到有效语音"):
+        XfyunASR(APP, KEY, SECRET, interval=0).transcribe(b"\x00\x00" * 10)
+
+
+def test_non_chinese_language_omits_accent():
+    message = XfyunASR(APP, KEY, SECRET, "en_us")._message(b"\x00\x00", 0)
+    assert message["business"]["language"] == "en_us"
+    assert "accent" not in message["business"]

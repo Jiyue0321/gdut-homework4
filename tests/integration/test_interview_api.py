@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from streamlit.runtime import Runtime
 
 import interview_api
-from agent.config import LLMConfig
+from agent.config import LLMConfig, VoiceConfig
 from agent.state import FinalReport, TurnDecision
 from tests.fakes import make_question, make_score
 
@@ -119,3 +119,70 @@ def test_start_requires_model_configuration(monkeypatch, resume_text, jd_text):
         response = client.put(f"/api/interviews/{uuid4()}", json={"resume": resume_text, "jd": jd_text})
         assert response.status_code == 503
         assert "OPENAI_API_KEY" in response.json()["detail"]
+
+def test_config_exposes_voice_and_storage(api_client):
+    body = api_client.get("/api/config").json()
+    assert body["storage"] == "memory"
+    assert set(body["voice"]) == {"enabled", "configured", "language"}
+
+
+def test_asr_is_disabled_without_credentials(monkeypatch, api_client):
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig())
+    response = api_client.post(
+        "/api/asr", content=b"\x00\x00",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 503
+
+
+def test_asr_rejects_non_binary_payload(monkeypatch, api_client):
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig(True, "app", "key", "sec"))
+    assert api_client.post("/api/asr", json={}).status_code == 415
+
+
+def test_asr_returns_transcript(monkeypatch, api_client):
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig(True, "app", "key", "sec"))
+
+    class Fake:
+        def transcribe(self, audio: bytes) -> str:
+            assert audio == b"\x00\x00"
+            return "我负责订单模块"
+
+    monkeypatch.setattr(interview_api, "build_asr", lambda _config: Fake())
+    response = api_client.post(
+        "/api/asr", content=b"\x00\x00",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"text": "我负责订单模块"}
+
+
+def test_asr_maps_recognition_failure_to_422(monkeypatch, api_client):
+    from agent.asr_xfyun import ASRError
+
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig(True, "app", "key", "sec"))
+
+    class Fake:
+        def transcribe(self, audio: bytes) -> str:
+            raise ASRError("没有识别到有效语音，请靠近麦克风重新作答。")
+
+    monkeypatch.setattr(interview_api, "build_asr", lambda _config: Fake())
+    response = api_client.post(
+        "/api/asr", content=b"\x00\x00",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 422
+    assert "有效语音" in response.json()["detail"]
+
+
+def test_history_lists_started_interview(api_client, fake_llm, resume_text, jd_text):
+    url = f"/api/interviews/{uuid4()}"
+    started = api_client.put(url, json={"resume": resume_text, "jd": jd_text, "industry": "互联网后端"})
+    assert started.status_code == 200
+    body = api_client.get("/api/history?limit=5").json()
+    assert body["storage"] == "memory"
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["phase"] == "interview"
+    assert item["total_questions"] == 6
+    assert item["answered"] == 0
