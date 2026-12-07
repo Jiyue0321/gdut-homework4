@@ -175,7 +175,7 @@ python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API �
 python scripts/smoke_asr.py               # 语音链路冒烟：校验签名并录入一段麦克风音频
 ```
 
-当前 **253 passed / 1 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
+当前 **255 passed / 1 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
 `interview_api.py`）。Beta 新增的 `agent/store.py` 与 `agent/asr_xfyun.py` 均有独立单元测试，
 网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
