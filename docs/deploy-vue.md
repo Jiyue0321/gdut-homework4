@@ -1,0 +1,86 @@
+# Vue 前端 + Streamlit 后端部署说明
+
+> 适用版本：Beta（2026-12）。前端在 Vercel，后端与外部服务由 Streamlit Community Cloud 的
+> 同一个 Python 进程提供。
+
+## 1. 结构
+
+```
+浏览器
+  ├─ Vue 静态站点（Vercel，frontend/）
+  │    └─ /api/*  ──重写──▶ https://interview-agent-test.streamlit.app/~/+/mockstar/api/*
+  └─ Streamlit 应用（Community Cloud，app.py）
+       ├─ /                     三个视图的原生 Streamlit 界面
+       └─ /mockstar/api/*       interview_api.create_app() 挂载的 FastAPI
+             ├─ 会话状态：进程内（1 小时 TTL）
+             ├─ 历史记录：Turso（外部，HTTPS）
+             └─ 语音转写：讯飞语音听写（外部，WSS）
+```
+
+- 只有**一个** Python 进程，链路里没有第二个 Web 服务，也没有前端构建产物在服务端运行。
+- 两套界面共用 `agent/` 里的编排器、模型客户端与工具，行为一致。
+
+## 2. Vercel 侧
+
+1. 新建项目，Root Directory 选 `frontend`。
+2. 构建命令 `npm run build`，输出目录 `dist`（Vite 默认，`frontend/vercel.json` 已内置）。
+3. `frontend/vercel.json` 负责把 `/api/:path*` 重写到 Streamlit 的挂载点：
+
+   ```json
+   { "rewrites": [
+       { "source": "/api/:path*",
+         "destination": "https://interview-agent-test.streamlit.app/~/+/mockstar/api/:path*" }
+   ] }
+   ```
+
+4. 后端换了域名时只改这一处，然后重新部署前端。
+5. 前端不需要任何环境变量，密钥都在后端。
+
+冷启动：免费实例闲置会休眠，第一次 `/api/*` 请求可能等待 30–60 秒，页面会一直转圈；
+答辩或演示前先打开一次 Streamlit 首页预热。
+
+## 3. Streamlit 侧
+
+1. 应用入口填 `app.py`，Python 版本 3.13。
+2. Settings → Secrets 填入模型与可选能力（TOML）：
+
+   ```toml
+   OPENAI_API_KEY = "<REDACTED:credential>"
+   OPENAI_MODEL = "deepseek-chat"
+   USE_MCP = "true"
+
+   # 可选：语音（讯飞语音听写 流式版）
+   VOICE_ENABLED = "true"
+   XFYUN_APP_ID = "…"
+   XFYUN_API_KEY = "…"
+   XFYUN_API_SECRET = "…"
+   XFYUN_ASR_LANGUAGE = "zh_cn"
+
+   # 可选：持久化（Turso，URL 必须 https:// 前缀）
+   TURSO_DATABASE_URL = "https://<db>-<org>.turso.io"
+   TURSO_AUTH_TOKEN = "…"
+   ```
+
+3. **改 Secrets 必须重启应用**才会生效。
+4. 未填语音或 Turso 时不会启动失败：`/api/config` 里 `voice.enabled=false`、`storage="none"`，
+   前端自动隐藏语音按钮，历史接口返回空列表。
+
+## 4. 验证清单
+
+| 步骤 | 预期 |
+| --- | --- |
+| `GET /mockstar/api/config` | 返回 JSON，`configured=true`，`storage` 为 `turso` 或 `none` |
+| `GET /mockstar/api/history?limit=5` | 已配置 Turso 时返回真实记录；未配置返回空列表 |
+| 前端开一场面试并作答 | 逐题记录写入 Turso，历史接口能查到 |
+| 点「语音作答」 | 浏览器请求麦克风，识别文本回填到回答框 |
+| 点「朗读题目」 | 浏览器 TTS 读题；无 TTS 的浏览器不显示该按钮 |
+| `GET /mockstar/api/asr`（GET 方法） | 405，说明路由存在且只接受 POST |
+
+## 5. 常见问题
+
+- **前端提示「未收到 Python API 响应」**：重写规则没生效，或 Streamlit 仍在冷启动。
+- **`/api/asr` 返回 503**：`VOICE_ENABLED=false` 或讯飞凭证缺失（占位符也算缺失）。
+- **`/api/asr` 返回 422 且提示鉴权失败**：检查讯飞控制台里该应用是否开通「语音听写（流式版）」。
+- **历史为空但 Turso 已配置**：Secrets 改完没重启；或 `TURSO_DATABASE_URL` 还是 `libsql://` 前缀
+  （代码会自动换成 `https://`，但推荐直接写 `https://`）。
+- **跨域**：Vercel 的 `/api/*` 走同源重写，不会产生 CORS 问题；不要把前端直接指向后端域名。

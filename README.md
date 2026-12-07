@@ -6,9 +6,9 @@
 
 **[在线体验](https://gdut-homework4.vercel.app/)**（Vue · Vercel） · [打开 Streamlit 版](https://interview-agent-test.streamlit.app/)
 
-> 主站就是一个完整的 Streamlit 应用，顶部三个视图：**前台应用 / 后台管理 / 交互与规则说明**，
-> 界面按 `prototype/index.html` 重做。部署只需要 `streamlit run app.py` 一个进程，
-> 不需要额外的 Web 服务或前端构建。
+> 仓库里同时保留两套界面：**Vue（Vercel，Beta 主站）** 与 **Streamlit（社区云，后端宿主）**。
+> 两者共用 `agent/` 里的同一套编排器、模型客户端与工具，接口由 `interview_api.py` 暴露；
+> Streamlit 进程额外把这份 API 挂载在 `/mockstar` 下，供 Vercel 通过重写规则调用。
 
 > 免费实例无访问时会休眠，冷启动约 30–60 秒，期间页面显示「Your app is waking up」，等待即可。
 > 演示或答辩前请提前打开一次预热。
@@ -35,6 +35,9 @@
 - **自适应追问**：回答含糊或缺量化依据时，追问一次
 - **交叉拷问**：针对最弱的一题，三位面试官轮流发难并独立打分
 - **复盘报告**：加权总分、逐题证据、改进建议与话术模板，可导出 Markdown 或 PDF
+- **语音作答与朗读**（Beta）：浏览器录音 → 16 kHz PCM → 讯飞语音听写转文字；题目用浏览器 TTS 朗读
+- **持久化与历史**（Beta）：面试与逐题记录写入 Turso（libSQL over HTTPS），可查询历史列表；
+  未配置时自动退回进程内存储，不影响主流程
 
 ## 架构
 
@@ -121,6 +124,22 @@ npm.cmd --prefix frontend run build
 
 会话保存在 Python 进程内，当前标签页刷新可继续。结束会话、重启服务或空闲超过一小时后，需要重新开始面试。Python 服务使用单个进程保存会话。
 
+#### Beta 新增的可选配置
+
+对话模型是必需项；语音与持久化都采用「有配置就启用、没配置就降级」的策略，缺省不会报错：
+
+| 配置项 | 作用 | 缺省行为 |
+| --- | --- | --- |
+| `VOICE_ENABLED` | 语音总开关，`true` 时前端显示录音与朗读按钮 | `false`，前端隐藏语音按钮 |
+| `XFYUN_APP_ID` / `XFYUN_API_KEY` / `XFYUN_API_SECRET` | 讯飞语音听写（流式版）凭证 | 未填则 `/api/asr` 返回 503 |
+| `XFYUN_ASR_LANGUAGE` | 识别语种，`zh_cn` 或 `en_us` | `zh_cn` |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Turso / libSQL 连接信息（URL 用 `https://…`） | 未填则退回进程内存储 |
+
+录音在浏览器端用 `OfflineAudioContext` 重采样成 16 kHz / 16 bit 单声道 PCM（1280 字节一帧，40 ms），
+服务端不依赖 ffmpeg。持久化走 Turso 的 HTTP pipeline（`POST /v2/pipeline`），只依赖 `requests`，
+不需要原生 `libsql` 扩展，也能跑在 Streamlit Community Cloud 上。
+前端可通过 `GET /api/config` 的 `voice` 与 `storage` 字段判断当前能力。
+
 #### Vue 与 Python 的接口
 
 | 操作 | API | Python 服务负责 |
@@ -132,6 +151,8 @@ npm.cmd --prefix frontend run build
 | 重试 | `POST /api/interviews/{id}/retry` | 从失败的出题、交叉拷问或复盘阶段继续 |
 | 下载 | `GET /api/interviews/{id}/report/{format}` | 从同一份报告数据渲染 Markdown 或 PDF |
 | 结束面试 | `DELETE /api/interviews/{id}` | 清理会话及预取资源 |
+| 语音转写 | `POST /api/asr` | 接收 16 kHz / 16 bit 单声道 PCM，调用讯飞语音听写返回文本 |
+| 面试历史 | `GET /api/history?limit=20` | 读取持久化层中的面试记录（最近在前） |
 
 Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试需要带最新的 `revision`，服务端发现进度已更新时返回 `409`，读取最新会话后即可继续。
 
@@ -147,13 +168,15 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 ```bash
 pytest                  # 单元 + golden 集成测试，不调用真实模型
 pytest -m slow          # 需要真实 API Key 的联调测试
-pytest --cov=agent --cov=mcp_server --cov=ui --cov=app --cov-report=term-missing
+pytest --cov=agent --cov=mcp_server --cov=ui --cov=interview_api --cov-report=term-missing
 python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run，只检查配置与工具链
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
+python scripts/smoke_asr.py               # 语音链路冒烟：校验签名并录入一段麦克风音频
 ```
 
-当前 **212 passed / 1 deselected**，语句覆盖率 **86%**（`agent` / `mcp_server` / `ui` / `app.py`，
-共 2366 条语句，未覆盖 332 条）。
+当前 **253 passed / 1 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
+`interview_api.py`）。Beta 新增的 `agent/store.py` 与 `agent/asr_xfyun.py` 均有独立单元测试，
+网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
@@ -167,7 +190,7 @@ python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API �
 | `ui/report.py` | 83% | 报告渲染、交叉拷问与导出文件名 |
 | `ui/admin.py` | 79% | 只读后台四个标签页；会话态概览分支未铺满 |
 | `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
-| `agent/voice.py` | 0% | 只有 Protocol 与 `NotImplementedError` 占位，无逻辑可测 |
+| `agent/voice.py` | 93% | 语音能力的装配入口：按配置在 `NoopASR` 与讯飞实现之间切换 |
 
 CI（`.github/workflows/ci.yml`）在每次 `push` 与 `pull_request` 到 `main` 时自动执行同一套命令，
 完整覆盖率报告作为 Actions 产物提供下载。
@@ -183,7 +206,13 @@ OPENAI_API_KEY = "sk-..."
 OPENAI_MODEL = "deepseek-chat"
 ```
 
-只有这一个应用，没有额外的 Web 服务、Node 构建或数据库。
+语音与持久化是可选能力：在 Secrets 里补上上文「Beta 新增的可选配置」表中的键即可
+（`VOICE_ENABLED`、讯飞三项凭证、`TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN`），
+改完需要重启应用。模板见仓库根的 `.env.example`。
+
+Streamlit 进程同时提供 `/mockstar/api/*`，Vercel 上的 Vue 通过 `frontend/vercel.json` 重写到该前缀；
+数据库与语音都是**外部托管服务**，仓库里没有额外的 Web 进程，也没有本地 SQLite 文件。
+Turso 或讯飞不可用时会自动降级（无历史 / 无语音），面试主流程不受影响。
 
 部署注意事项：
 

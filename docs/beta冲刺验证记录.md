@@ -1,0 +1,85 @@
+# Beta 冲刺验证记录
+
+> 用途：答辩与博客的证据材料。Alpha §12 已明确「只有截图不算验证」，
+> 本文件把**命令输出 + 覆盖率 + 界面截图**三者配对记录，缺失项标「待补」。
+
+**最近更新**：2026-12-07
+
+## 1. 自动化测试
+
+```bash
+.\.venv\Scripts\python.exe -m pytest \
+  --cov=agent --cov=mcp_server --cov=ui --cov=interview_api --cov-report=term-missing
+```
+
+| 指标 | Alpha 基线 | Beta 当前 |
+| --- | --- | --- |
+| 通过用例 | 212 | **253** |
+| 跳过（slow） | 1 | 1 |
+| 语句覆盖率 | 86% | **89%** |
+
+Beta 新增的测试模块：
+
+| 测试文件 | 覆盖对象 | 关键断言 |
+| --- | --- | --- |
+| `tests/unit/test_voice.py` | `agent/asr_xfyun.py`、`agent/voice.py` | 签名 URL 稳定、40 ms 分帧、错误码映射、空音频与超长音频拒绝 |
+| `tests/unit/test_store.py` | `agent/store.py` | Turso pipeline 请求形状、HTTP/网络错误转 `StoreError`、建表只执行一次、内存存储 upsert 与排序 |
+| `tests/unit/test_config.py` | `VoiceConfig` / `StoreConfig` | 占位符不算已配置、总开关、Turso 缺一不可 |
+| `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history` | 未配置返回 503、非二进制 415、识别失败 422、开始面试后历史可查 |
+
+> 说明：所有用例通过 `tests/conftest.py` 的自动 fixture 使用 `MemoryStore`，
+> **CI 与本地测试都不会连接真实 Turso 或讯飞**。
+
+## 2. 持久化验证（Turso）
+
+| 步骤 | 命令 / 操作 | 结果 |
+| --- | --- | --- |
+| 连接与建表 | `build_store().history(5)` | 首次调用自动建 `interviews` / `answers` 表，返回 `[]` |
+| 写入 | 启动一场面试并作答 | `interviews.answered` 随轮次增加 |
+| 读取 | `GET /api/history?limit=5` | 返回最近记录，`updated_at` 倒序 |
+| 清理 | 自测脚本删除 `selftest-1` | 历史重新为空 |
+| 降级 | 去掉 `TURSO_*` 两个键 | `storage="none"`，面试流程不受影响 |
+
+环境变量（值不入库）：
+
+```dotenv
+TURSO_DATABASE_URL=https://mockstar-<org>.turso.io
+TURSO_AUTH_TOKEN=<REDACTED:credential>
+```
+
+代码用 `POST /v2/pipeline`，只依赖 `requests`；不使用原生 `libsql` 包，
+因此能直接跑在 Streamlit Community Cloud。
+
+## 3. 语音验证（讯飞语音听写）
+
+| 步骤 | 命令 / 操作 | 结果 |
+| --- | --- | --- |
+| 配置检查 | `python scripts/smoke_asr.py` | 打印 `voice_enabled/configured/available`，签名 URL 生成成功 |
+| 真实转写 | `python scripts/smoke_asr.py --file sample.pcm` | 待录制一段 16 kHz PCM 后补 |
+| 前端链路 | 点击「语音作答」 | 待截图：识别文本回填到回答框 |
+| 朗读 | 点击「朗读题目」 | 待截图：浏览器 TTS 播放（无 TTS 浏览器不显示按钮） |
+| 失败态 | 未填凭证访问 `/api/asr` | 返回 503，提示「语音输入未启用」 |
+
+音频规格：16 kHz / 16 bit / 单声道 PCM，40 ms 一帧（1280 字节），最长 60 秒。
+浏览器用 `OfflineAudioContext` 重采样，服务端不依赖 ffmpeg。
+
+## 4. 部署验证
+
+| 项目 | 位置 | 检查方式 |
+| --- | --- | --- |
+| Vue 主站 | Vercel | 打开首页，浏览器 Network 中 `/api/config` 返回 JSON |
+| 后端挂载 | Streamlit Cloud | 直接访问 `/~/+/mockstar/api/config` |
+| 重写规则 | `frontend/vercel.json` | 前端无 CORS 报错 |
+| 冷启动 | Streamlit 免费实例 | 首次请求 30–60 秒，预热后正常 |
+
+详细步骤见 [deploy-vue.md](deploy-vue.md)。
+
+## 5. 截图清单（待补）
+
+按 `docs/测试截图/README.md` 的命名规范存放，Beta 需要新增：
+
+1. `beta-pytest.png`：`pytest` 末行 `253 passed` 与覆盖率表
+2. `beta-store.png`：`/api/history` 返回真实记录的截图
+3. `beta-voice-record.png`：录音中按钮显示计时
+4. `beta-voice-result.png`：识别文本已回填到回答框
+5. `beta-tts.png`：朗读题目按钮处于「停止朗读」状态
