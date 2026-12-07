@@ -32,7 +32,7 @@
 
 | 编号 | 事项 | 来源 | 说明 |
 | --- | --- | --- | --- |
-| B8 | 浏览器级冒烟测试 | 复盘 §10.5 D1 | Alpha 以 `AppTest` + HTML 断言覆盖界面；Beta 补一条 Playwright 用例，覆盖三视图切换与一次完整面试 |
+| B8 | 浏览器级冒烟测试 | 复盘 §10.5 D1 | ✅ Beta 已完成：`tests/browser/test_smoke.py` 用 Playwright 渲染真实 `frontend/dist`，覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」；标记 `slow`，默认不跑 |
 | B9 | CI 多 Python 版本矩阵 | `.github/workflows/ci.yml` 注释 | 当前只跑 3.13；追加版本前需先确认 `requirements.txt` 的精确 pin 能装全 |
 | B10 | 覆盖率口径固化 | 复盘 §10.5 D5 | 每次调整统计范围都必须同步 CI、README 与需求 N4，避免两次材料数字互相矛盾 |
 

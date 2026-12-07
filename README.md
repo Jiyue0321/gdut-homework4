@@ -168,14 +168,26 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 
 ```bash
 pytest                  # 单元 + golden 集成测试，不调用真实模型
-pytest -m slow          # 需要真实 API Key 的联调测试
+pytest -m slow          # 需要真实 API Key / 浏览器的联调测试
 pytest --cov=agent --cov=mcp_server --cov=ui --cov=interview_api --cov-report=term-missing
 python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run，只检查配置与工具链
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 python scripts/smoke_asr.py               # 语音链路冒烟：校验签名并录入一段麦克风音频
 ```
 
-当前 **255 passed / 1 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
+浏览器级冒烟测试（Playwright）默认不跑，需要先构建前端并安装浏览器：
+
+```bash
+cd frontend && npm install && npm run build && cd ..
+pip install -r requirements-browser.txt
+playwright install chromium
+pytest tests/browser -m slow
+```
+
+用例会启动一个挂载 `frontend/dist` 的本地 uvicorn，使用脚本化假模型与内存存储，
+覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，全程不访问真实大模型。
+
+当前 **255 passed / 2 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
 `interview_api.py`）。Beta 新增的 `agent/store.py` 与 `agent/asr_xfyun.py` 均有独立单元测试，
 网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 

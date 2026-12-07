@@ -15,7 +15,7 @@
 | 指标 | Alpha 基线 | Beta 当前 |
 | --- | --- | --- |
 | 通过用例 | 212 | **255** |
-| 跳过（slow） | 1 | 1 |
+| 跳过（slow） | 1 | 2 |
 | 语句覆盖率 | 86% | **89%** |
 
 Beta 新增的测试模块：
@@ -26,9 +26,29 @@ Beta 新增的测试模块：
 | `tests/unit/test_store.py` | `agent/store.py` | Turso pipeline 请求形状、HTTP/网络错误转 `StoreError`、建表只执行一次、内存存储 upsert 与排序 |
 | `tests/unit/test_config.py` | `VoiceConfig` / `StoreConfig` | 占位符不算已配置、总开关、Turso 缺一不可 |
 | `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history` | 未配置返回 503、非二进制 415、识别失败 422、开始面试后历史可查 |
+| `tests/browser/test_smoke.py` | 真实 Vue 构建 + 本地 uvicorn | 三视图切换、示例填充、6 轮作答、复盘报告、再面一次（`slow`，默认跳过） |
 
 > 说明：所有用例通过 `tests/conftest.py` 的自动 fixture 使用 `MemoryStore`，
 > **CI 与本地测试都不会连接真实 Turso 或讯飞**。
+
+### 1.1 浏览器冒烟（Playwright）
+
+```bash
+cd frontend && npm install && npm run build && cd ..
+pip install -r requirements-browser.txt
+playwright install chromium
+pytest tests/browser -m slow
+```
+
+| 检查项 | 结果 |
+| --- | --- |
+| 三视图切换 | 前台应用 → 后台管理（题库管理可见）→ 交互与规则说明 → 前台应用 |
+| 开始面试 | 填入示例简历与 JD 后 `PUT /api/interviews/{id}` 返回 200，题卡渲染 |
+| 完整面试 | 连续 6 轮 `POST /answers` 均返回 200，进入复盘报告（加权总分 / 逐题复盘） |
+| 再面一次 | `DELETE /api/interviews/{id}` 返回 204，表单清空并回到录入页 |
+
+用例用后台线程启动 uvicorn，挂载真实 `frontend/dist`，模型与存储分别替换为
+`tests/fakes.FakeLLM` 和 `MemoryStore`；标记 `slow`，默认 CI 不执行。
 
 ## 2. 持久化验证（Turso）
 
