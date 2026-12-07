@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field
+import logging
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -31,6 +32,13 @@ from agent.llm import (
 )
 from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
 from agent.state import AGENT_LABELS, Phase
+from agent.store import (
+    AnswerRecord,
+    InterviewRecord,
+    Store,
+    build_store,
+    now as store_now,
+)
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
 from agent.tools import ToolProvider, open_tools
 from agent.voice import build_asr
@@ -42,6 +50,7 @@ from mcp_server.question_bank import INDUSTRY_KEYWORDS, industries_in_bank, load
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_TTL = 60 * 60
 MAX_SESSIONS = 64
+logger = logging.getLogger(__name__)
 SourceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_BYTES)]
 PROMPT_NAMES = (
     "RESUME_ANALYST", "JD_ANALYST", "INTERVIEWER_CONTEXT", "INTERVIEWER_SCORE_RULES",
@@ -68,6 +77,7 @@ class AnswerBody(RevisionBody):
 class Entry:
     lock: Lock = field(default_factory=Lock)
     touched: float = field(default_factory=monotonic)
+    created_at: str = field(default_factory=store_now)
     recorder: Recorder = field(default_factory=Recorder)
     session: InterviewSession | None = None
     orchestrator: Orchestrator | None = None
@@ -184,13 +194,51 @@ def snapshot(entry: Entry) -> dict:
     }
 
 
-def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) -> FastAPI:
+def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
+    """把当前会话写入持久化层。写失败只记日志，绝不打断面试主流程。"""
+    session = entry.session
+    if session is None:
+        return
+    report = session.report_data or {}
+    try:
+        repo.save_interview(InterviewRecord(
+            id=str(interview_id),
+            role=session.role_title,
+            industry=session.industry,
+            phase=session.phase.value,
+            total_questions=len(session.plan.slots) if session.plan else 0,
+            answered=len(session.turns),
+            overall_score=report.get("overall_score"),
+            verdict=str(report.get("verdict") or ""),
+            resume_chars=len(session.resume_text),
+            jd_chars=len(session.jd_text),
+            created_at=entry.created_at,
+        ))
+        for index, turn in enumerate(session.turns):
+            repo.save_answer(AnswerRecord(
+                interview_id=str(interview_id),
+                index=index,
+                agent=turn.agent,
+                question=turn.question,
+                answer=turn.answer,
+                score=turn.score.overall,
+                is_followup=turn.is_followup,
+            ))
+    except Exception:  # noqa: BLE001 - 存储是增强项，不能影响正常面试
+        logger.warning("面试记录写入失败，已跳过：%s", interview_id, exc_info=True)
+
+
+def create_app(
+    *, serve_frontend: bool = True, streamlit_cloud: bool = False, store: Store | None = None,
+) -> FastAPI:
     interviews = Interviews()
+    repo = store or build_store()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
         interviews.close()
+        repo.close()
 
     application = FastAPI(title="面面俱到 API", lifespan=lifespan)
 
@@ -233,6 +281,7 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
                 "configured": voice.configured,
                 "language": voice.language,
             },
+            "storage": repo.name,
             "tool_count": len(await mcp.list_tools()),
             "temperature": DEFAULT_TEMPERATURE,
             "max_tokens": DEFAULT_MAX_TOKENS,
@@ -247,6 +296,10 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
     @application.get("/api/questions")
     def questions():
         return {"questions": load_bank(), "industries": industries_in_bank()}
+
+    @application.get("/api/history")
+    def history(limit: Annotated[int, Query(ge=1, le=50)] = 20):
+        return {"items": repo.history(limit), "storage": repo.name}
 
     @application.post("/api/asr")
     async def transcribe(request: Request):
@@ -310,6 +363,7 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
             except Exception as exc:
                 interviews.remove(interview_id)
                 raise HTTPException(502, "无法启动面试，请检查模型与工具配置。") from exc
+            persist(repo, interview_id, entry)
             return snapshot(entry)
 
     @application.get("/api/interviews/{interview_id}")
@@ -330,6 +384,7 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
             assert entry.orchestrator is not None
             entry.orchestrator.answer(session, body.answer)
             entry.revision += 1
+            persist(repo, interview_id, entry)
             return snapshot(entry)
 
     @application.post("/api/interviews/{interview_id}/retry")
@@ -342,6 +397,7 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
             assert entry.orchestrator is not None
             entry.orchestrator.retry(session)
             entry.revision += 1
+            persist(repo, interview_id, entry)
             return snapshot(entry)
 
     @application.get("/api/interviews/{interview_id}/report/{format}")

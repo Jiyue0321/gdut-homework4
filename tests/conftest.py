@@ -5,7 +5,18 @@ from __future__ import annotations
 import pytest
 
 from agent.state import FinalReport
+from agent.store import MemoryStore
 from tests.fakes import FakeLLM, default_responses
+
+
+@pytest.fixture(autouse=True)
+def local_store(monkeypatch):
+    """测试永不连真实 Turso：每个用例拿到一个全新的内存存储。"""
+    import interview_api
+
+    store = MemoryStore()
+    monkeypatch.setattr(interview_api, "build_store", lambda: store)
+    return store
 
 
 def pytest_addoption(parser) -> None:
