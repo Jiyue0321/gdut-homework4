@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查
+    from agent.config import VoiceConfig
 
 
 class ASR(Protocol):
@@ -29,3 +33,36 @@ class NoopASR:
 class NoopTTS:
     def synthesize(self, text: str) -> bytes:
         raise NotImplementedError("当前版本仅支持文字输出")
+
+
+@dataclass(frozen=True)
+class VoiceStatus:
+    """给前端 / API 用的能力快照，不含任何凭证。"""
+
+    enabled: bool
+    configured: bool
+    language: str
+
+    @property
+    def available(self) -> bool:
+        return self.enabled and self.configured
+
+
+def build_asr(config: "VoiceConfig") -> ASR:
+    """有凭证就走讯飞流式听写，否则保持文字输入。"""
+    if not config.available:
+        return NoopASR()
+    from agent.asr_xfyun import XfyunASR
+
+    language = config.language if config.language in {"zh_cn", "en_us"} else "zh_cn"
+    return XfyunASR(
+        app_id=config.app_id,
+        api_key=config.api_key,
+        api_secret=config.api_secret,
+        language=language,
+    )
+
+
+def describe(config: "VoiceConfig") -> VoiceStatus:
+    enabled = config.available
+    return VoiceStatus(enabled=enabled, configured=config.configured, language=config.language)

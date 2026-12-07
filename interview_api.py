@@ -19,7 +19,9 @@ from pydantic import UUID4, BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from agent import intent, prompts
-from agent.config import PROVIDERS, load_config
+from agent.asr_xfyun import ASRError
+from agent.asr_xfyun import MAX_AUDIO_BYTES as ASR_MAX_BYTES
+from agent.config import PROVIDERS, load_config, load_voice_config
 from agent.llm import (
     DEFAULT_FREQUENCY_PENALTY,
     DEFAULT_MAX_TOKENS,
@@ -31,6 +33,7 @@ from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
 from agent.state import AGENT_LABELS, Phase
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
 from agent.tools import ToolProvider, open_tools
+from agent.voice import build_asr
 from mcp_server import toolkit
 from mcp_server.document import MAX_BYTES, DocumentError
 from mcp_server.interview_server import mcp
@@ -210,6 +213,7 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
     @application.get("/api/config")
     async def settings():
         config = load_config()
+        voice = load_voice_config()
         endpoint = urlsplit(config.base_url) if config.base_url else None
         base_url = (
             urlunsplit((endpoint.scheme, endpoint.netloc.rsplit("@", 1)[-1], endpoint.path, "", ""))
@@ -224,6 +228,11 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
             "model": config.model.replace(config.api_key, "•••") if config.api_key else config.model,
             "base_url": base_url,
             "use_mcp": config.use_mcp,
+            "voice": {
+                "enabled": voice.available,
+                "configured": voice.configured,
+                "language": voice.language,
+            },
             "tool_count": len(await mcp.list_tools()),
             "temperature": DEFAULT_TEMPERATURE,
             "max_tokens": DEFAULT_MAX_TOKENS,
@@ -238,6 +247,24 @@ def create_app(*, serve_frontend: bool = True, streamlit_cloud: bool = False) ->
     @application.get("/api/questions")
     def questions():
         return {"questions": load_bank(), "industries": industries_in_bank()}
+
+    @application.post("/api/asr")
+    async def transcribe(request: Request):
+        voice = load_voice_config()
+        if not voice.available:
+            raise HTTPException(503, "语音输入未启用，请在服务端配置讯飞语音听写凭证。")
+        if request.headers.get("content-type", "").split(";", 1)[0] != "application/octet-stream":
+            raise HTTPException(415, "请以文件二进制上传录音。")
+        buffer = bytearray()
+        async for chunk in request.stream():
+            if len(buffer) + len(chunk) > ASR_MAX_BYTES:
+                raise HTTPException(413, "录音不能超过 60 秒。")
+            buffer.extend(chunk)
+        try:
+            text = await run_in_threadpool(build_asr(voice).transcribe, bytes(buffer))
+        except ASRError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"text": text}
 
     @application.post("/api/documents/extract")
     async def extract_document(
