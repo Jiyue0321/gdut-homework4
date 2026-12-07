@@ -31,6 +31,10 @@ function json(method, data) {
 export const api = {
   config: () => request('/config'),
   bank: () => request('/questions'),
+  history: (limit = 20) => request(`/history?limit=${limit}`),
+  asr: audio => request('/asr', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: audio,
+  }),
   extract: file => request(`/documents/extract?filename=${encodeURIComponent(file.name)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
   }),

@@ -4,6 +4,8 @@ import { api } from './api.js'
 import { sampleJd, sampleResume } from './samples.js'
 import ReportView from './ReportView.vue'
 import TurnDetails from './TurnDetails.vue'
+import { useRecorder } from './useRecorder.js'
+import { useSpeech } from './useSpeech.js'
 
 const props = defineProps({
   sampleOnLoad: Boolean,
@@ -35,6 +37,15 @@ const heading = ref(null)
 const ready = computed(() => Boolean(form.resume.trim() && form.jd.trim()))
 const step = computed(() => props.session?.report ? 3 : props.session ? 2 : 1)
 const steps = ['录入简历与 JD', '模拟面试进行', '复盘报告']
+const voiceEnabled = computed(() => Boolean(props.config?.voice?.enabled))
+const {
+  recording, transcribing, seconds, notice: voiceNotice, toggle: toggleRecording,
+} = useRecorder({
+  onText: text => {
+    if (text) answer.value = answer.value ? `${answer.value.trimEnd()} ${text}` : text
+  },
+})
+const { speaking, toggle: toggleReading, stop: stopReading } = useSpeech(props.config?.voice?.language)
 
 async function importFile(key, event) {
   const file = event.target.files[0]
@@ -75,6 +86,7 @@ watch(step, (current, previous) => {
     Object.assign(importError, { resume: '', jd: '' })
   }
   window.scrollTo(0, 0)
+  if (current !== 2) stopReading()
   if (current !== 2) heading.value?.focus({ preventScroll: true })
 }, { flush: 'post' })
 </script>
@@ -175,6 +187,17 @@ watch(step, (current, previous) => {
             </details>
           </div>
           <label class="fld" for="answer">你的回答</label>
+          <div v-if="voiceEnabled" class="row field-actions">
+            <button class="btn line sm" type="button" @click="toggleReading(session.question.text)">
+              {{ speaking ? '停止朗读' : '朗读题目' }}
+            </button>
+            <button class="btn line sm" type="button" :disabled="Boolean(busy) || transcribing"
+              @click="toggleRecording">
+              {{ recording ? `停止录音 ${seconds}s` : transcribing ? '正在识别…' : '语音作答' }}
+            </button>
+            <span v-if="voiceNotice" class="hint">{{ voiceNotice }}</span>
+            <span v-else class="hint">语音会被转成文字，可继续编辑后再提交。</span>
+          </div>
           <textarea id="answer" ref="answerInput" v-model="answer" class="answer" :disabled="Boolean(busy)"
             placeholder="结合具体项目，说明你采取的行动和取得的结果"></textarea>
         </template>
