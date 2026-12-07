@@ -73,14 +73,17 @@ def _clean(audio: bytes) -> bytes:
     return audio[: len(audio) - len(audio) % 2]
 
 
-def _read(socket: Any) -> list[str]:
+def _read(socket: Any) -> dict[str, Any]:
     raw = socket.recv()
     message = json.loads(raw)
     code = int(message.get("code", 0) or 0)
     if code:
         raise ASRError(ERROR_HINTS.get(code, f"讯飞语音识别失败（错误码 {code}）。"))
-    data = message.get("data") or {}
-    result = data.get("result") or {}
+    return message
+
+
+def _words(message: dict[str, Any]) -> list[str]:
+    result = (message.get("data") or {}).get("result") or {}
     return [seg["cw"][0]["w"] for seg in result.get("ws", []) if seg.get("cw")]
 
 
@@ -94,6 +97,7 @@ class XfyunASR:
     language: str = "zh_cn"
     interval: float = FRAME_SECONDS
     timeout: float = 15.0
+    proxy: str | None = None
 
     def transcribe(self, audio: bytes) -> str:
         payload = _clean(audio)
@@ -105,7 +109,12 @@ class XfyunASR:
             raise ASRError("服务端缺少 websockets 依赖，无法使用语音输入。") from exc
         url = build_url(self.app_id, self.api_key, self.api_secret)
         try:
-            with connect(url, open_timeout=self.timeout, close_timeout=2) as socket:
+            with connect(
+                url,
+                open_timeout=self.timeout,
+                close_timeout=2,
+                proxy=self.proxy if self.proxy else True,
+            ) as socket:
                 return self._stream(socket, payload)
         except ASRError:
             raise
@@ -138,15 +147,20 @@ class XfyunASR:
         chunks = list(split_frames(audio))
         if not chunks:
             raise ASRError("录音太短，请重新作答。")
-        words: list[str] = []
+        # 先把音频按 40 ms 节奏推完，再统一收取结果。
+        # 边发边 recv 时，遇到静音段服务端不发包，客户端会卡在 recv 上，
+        # 触发「server read msg timeout」把连接断掉。
         for index, chunk in enumerate(chunks):
             final = index == len(chunks) - 1
             status = 0 if index == 0 else (2 if final else 1)
             socket.send(json.dumps(self._message(chunk, status)))
             if not final and self.interval:
                 sleep(self.interval)
-            words.extend(_read(socket))
-            if final:
+        words: list[str] = []
+        while True:
+            message = _read(socket)
+            words.extend(_words(message))
+            if (message.get("data") or {}).get("status") == 2:
                 break
         text = "".join(words).strip()
         if not text:

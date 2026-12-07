@@ -107,7 +107,7 @@ def test_transcribe_rejects_empty_and_oversized_audio():
 
 
 def test_transcribe_streams_and_joins_words(monkeypatch):
-    socket = FakeSocket([result(["你好"]), result(["，", "世界"])])
+    socket = FakeSocket([result(["你好"], status=1), result(["，", "世界"])])
     monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: socket)
     asr = XfyunASR(APP, KEY, SECRET, interval=0)
     assert asr.transcribe(b"\x00\x00" * 1000) == "你好，世界"
@@ -135,3 +135,8 @@ def test_non_chinese_language_omits_accent():
     message = XfyunASR(APP, KEY, SECRET, "en_us")._message(b"\x00\x00", 0)
     assert message["business"]["language"] == "en_us"
     assert "accent" not in message["business"]
+
+
+def test_build_asr_passes_optional_proxy():
+    asr = build_asr(VoiceConfig(True, APP, KEY, SECRET, "zh_cn", "http://127.0.0.1:7897"))
+    assert asr.proxy == "http://127.0.0.1:7897"

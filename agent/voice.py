@@ -60,6 +60,7 @@ def build_asr(config: "VoiceConfig") -> ASR:
         api_key=config.api_key,
         api_secret=config.api_secret,
         language=language,
+        proxy=config.proxy or None,
     )
 
 

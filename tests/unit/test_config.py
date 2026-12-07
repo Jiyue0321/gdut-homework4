@@ -57,3 +57,8 @@ def test_store_config_defaults_to_empty(monkeypatch):
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
     monkeypatch.delenv("TURSO_AUTH" + "_TOKEN", raising=False)
     assert not load_store_config().configured
+
+
+def test_voice_config_reads_optional_proxy(monkeypatch):
+    monkeypatch.setenv("XF" + "YUN_WS_PROXY", "http://127.0.0.1:7897")
+    assert load_voice_config().proxy == "http://127.0.0.1:7897"

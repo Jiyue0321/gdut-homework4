@@ -55,6 +55,7 @@ TURSO_AUTH_TOKEN=<REDACTED:credential>
 | 步骤 | 命令 / 操作 | 结果 |
 | --- | --- | --- |
 | 配置检查 | `python scripts/smoke_asr.py` | 打印 `voice_enabled/configured/available`，签名 URL 生成成功 |
+| 连通性实测 | 直接调用 `XfyunASR.transcribe(1 秒静音)` | 握手与鉴权通过，返回「没有识别到有效语音」（说明不是 10105 鉴权失败） |
 | 真实转写 | `python scripts/smoke_asr.py --file sample.pcm` | 待录制一段 16 kHz PCM 后补 |
 | 前端链路 | 点击「语音作答」 | 待截图：识别文本回填到回答框 |
 | 朗读 | 点击「朗读题目」 | 待截图：浏览器 TTS 播放（无 TTS 浏览器不显示按钮） |

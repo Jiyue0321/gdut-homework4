@@ -133,6 +133,7 @@ npm.cmd --prefix frontend run build
 | `VOICE_ENABLED` | 语音总开关，`true` 时前端显示录音与朗读按钮 | `false`，前端隐藏语音按钮 |
 | `XFYUN_APP_ID` / `XFYUN_API_KEY` / `XFYUN_API_SECRET` | 讯飞语音听写（流式版）凭证 | 未填则 `/api/asr` 返回 503 |
 | `XFYUN_ASR_LANGUAGE` | 识别语种，`zh_cn` 或 `en_us` | `zh_cn` |
+| `XFYUN_WS_PROXY` | 仅在需要走 HTTP 代理才能连外网时填写（如本地 `http://127.0.0.1:7897`） | 不填则直连 |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Turso / libSQL 连接信息（URL 用 `https://…`） | 未填则退回进程内存储 |
 
 录音在浏览器端用 `OfflineAudioContext` 重采样成 16 kHz / 16 bit 单声道 PCM（1280 字节一帧，40 ms），

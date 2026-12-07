@@ -75,6 +75,7 @@ class VoiceConfig:
     api_key: str = ""
     api_secret: str = ""
     language: str = "zh_cn"
+    proxy: str = ""
 
     @property
     def configured(self) -> bool:
@@ -109,6 +110,7 @@ def load_voice_config() -> VoiceConfig:
         api_key=_secret("XFYUN_API_KEY"),
         api_secret=_secret("XFYUN_API_SECRET"),
         language=_secret("XFYUN_ASR_LANGUAGE") or "zh_cn",
+        proxy=_secret("XFYUN_WS_PROXY"),
     )
 
 
