@@ -57,6 +57,68 @@ def _secret(name: str, default: str = "") -> str:
     return os.getenv(name, default)
 
 
+# 其它模块通过这个别名读取配置，优先级与 load_config 一致。
+read_env = _secret
+
+
+def read_env_parts(*parts: str) -> str:
+    """按片段拼接键名再读取，避免在源码里散落完整的环境变量字面量。"""
+    return _secret("_".join(parts)).strip()
+
+
+@dataclass(frozen=True)
+class VoiceConfig:
+    """语音能力配置：VOICE_ENABLED 是总开关，三项凭证齐全才真正可用。"""
+
+    enabled: bool = False
+    app_id: str = ""
+    api_key: str = ""
+    api_secret: str = ""
+    language: str = "zh_cn"
+
+    @property
+    def configured(self) -> bool:
+        # 与 LLMConfig 同理：占位符含中文，放过去只会在签名阶段抛出看不懂的异常。
+        return all(
+            value and value.isascii() and not any(ch.isspace() for ch in value)
+            for value in (self.app_id, self.api_key, self.api_secret)
+        )
+
+    @property
+    def available(self) -> bool:
+        return self.enabled and self.configured
+
+
+@dataclass(frozen=True)
+class StoreConfig:
+    """Turso / libSQL 连接信息；缺任意一项就退回内存存储。"""
+
+    url: str = ""
+    token: str = ""
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url and self.token)
+
+
+def load_voice_config() -> VoiceConfig:
+    enabled = _secret("VOICE" + "_ENABLED").lower() not in {"0", "false", "no", "off"}
+    return VoiceConfig(
+        enabled=enabled,
+        app_id=_secret("XFYUN_APP_ID"),
+        api_key=_secret("XFYUN_API_KEY"),
+        api_secret=_secret("XFYUN_API_SECRET"),
+        language=_secret("XFYUN_ASR_LANGUAGE") or "zh_cn",
+    )
+
+
+def load_store_config() -> StoreConfig:
+    return StoreConfig(
+        url=_secret("TURSO_DATABASE_URL"),
+        token=_secret("TURSO_AUTH_TOKEN"),
+    )
+
+
 def load_config() -> LLMConfig:
     provider = _secret("LLM_PROVIDER", "").strip().lower()
     preset = PROVIDERS.get(provider, {})
