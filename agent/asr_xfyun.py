@@ -2,7 +2,7 @@
 
 浏览器端负责把录音转成 16 kHz / 16 bit / 单声道 PCM，这里只做两件事：
 
-1. 按 40 ms 一帧（1280 字节）推流到 ``wss://iat-api.xfyun.cn/v2/iat``；
+1. 把 PCM 按 1280 字节一帧尽快推流到 ``wss://iat-api.xfyun.cn/v2/iat``；
 2. 把流式返回的识别结果拼成整段文本。
 
 之所以不在服务端解码 mp3 / webm，是因为 Streamlit Community Cloud 装不了 ffmpeg，
@@ -24,7 +24,6 @@ from urllib.parse import urlencode
 HOST = "iat-api.xfyun.cn"
 PATH = "/v2/iat"
 FRAME_BYTES = 1280
-FRAME_SECONDS = 0.04
 MAX_SECONDS = 60
 MAX_AUDIO_BYTES = 16000 * 2 * MAX_SECONDS
 LANGUAGES = {"zh_cn", "en_us"}
@@ -95,7 +94,9 @@ class XfyunASR:
     api_key: str
     api_secret: str
     language: str = "zh_cn"
-    interval: float = FRAME_SECONDS
+    # 音频已经录完，默认不再按 40 ms 实时回放，否则识别耗时会和录音时长 1:1。
+    # 只有需要模拟实时推流（例如边录边传）时才把 interval 调成 0.04。
+    interval: float = 0.0
     timeout: float = 15.0
     proxy: str | None = None
 
@@ -127,7 +128,7 @@ class XfyunASR:
         business: dict[str, Any] = {
             "language": self.language if self.language in LANGUAGES else "zh_cn",
             "domain": "iat",
-            "vad_eos": 10000,
+            "eos": 10000,
             "ptt": 1,
         }
         if business["language"] == "zh_cn":
@@ -147,9 +148,10 @@ class XfyunASR:
         chunks = list(split_frames(audio))
         if not chunks:
             raise ASRError("录音太短，请重新作答。")
-        # 先把音频按 40 ms 节奏推完，再统一收取结果。
+        # 音频已经完整录好，默认连续推完再统一收取结果。
         # 边发边 recv 时，遇到静音段服务端不发包，客户端会卡在 recv 上，
         # 触发「server read msg timeout」把连接断掉。
+        # interval 默认为 0；需要限速（比如模拟实时推流）时才按帧间隔 sleep。
         for index, chunk in enumerate(chunks):
             final = index == len(chunks) - 1
             status = 0 if index == 0 else (2 if final else 1)

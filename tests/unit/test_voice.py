@@ -65,6 +65,8 @@ def test_build_asr_returns_xfyun_impl_when_configured():
     asr = build_asr(config)
     assert isinstance(asr, XfyunASR)
     assert asr.language == "en_us"
+    # 线上不许按录实时长回放音频，否则 30 秒回答要等 30 秒。
+    assert asr.interval == 0.0
 
 
 def test_placeholder_credentials_are_not_configured():
@@ -129,6 +131,26 @@ def test_transcribe_reports_empty_recognition(monkeypatch):
     monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: FakeSocket([result([])]))
     with pytest.raises(ASRError, match="没有识别到有效语音"):
         XfyunASR(APP, KEY, SECRET, interval=0).transcribe(b"\x00\x00" * 10)
+
+
+def test_default_interval_sends_without_realtime_pacing(monkeypatch):
+    socket = FakeSocket([result(["好"])])
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: socket)
+    monkeypatch.setattr(
+        "agent.asr_xfyun.sleep",
+        lambda _seconds: pytest.fail("默认不应按音频时长 sleep"),
+    )
+    asr = XfyunASR(APP, KEY, SECRET)
+    assert asr.interval == 0.0
+    # 6000 字节 → 5 帧，最后一帧 status=2。
+    assert asr.transcribe(b"\x00\x00" * 3000) == "好"
+    assert len(socket.sent) == 5
+
+
+def test_business_message_uses_official_eos_parameter():
+    business = XfyunASR(APP, KEY, SECRET)._message(b"\x00\x00", 0)["business"]
+    assert business["eos"] == 10000
+    assert "vad_eos" not in business
 
 
 def test_non_chinese_language_omits_accent():
