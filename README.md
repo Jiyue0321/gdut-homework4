@@ -187,7 +187,7 @@ pytest tests/browser -m slow
 用例会启动一个挂载 `frontend/dist` 的本地 uvicorn，使用脚本化假模型与内存存储，
 覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，全程不访问真实大模型。
 
-当前 **255 passed / 2 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
+当前 **257 passed / 2 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
 `interview_api.py`）。Beta 新增的 `agent/store.py` 与 `agent/asr_xfyun.py` 均有独立单元测试，
 网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
@@ -255,6 +255,8 @@ Turso 或讯飞不可用时会自动降级（无历史 / 无语音），面试�
 | [软件需求规格说明书](docs/requirements.md) | F1–F11 功能需求、N1–N8 非功能需求、验收标准与代码对应表 |
 | [Alpha 冲刺复盘](docs/alpha冲刺总结.md) | 现状盘点、现存问题、落地方案、冲刺目标、计划 vs 实际、后半段增量与博客素材 |
 | [Beta Backlog](docs/backlog.md) | 冲刺中明确推迟的事项：持久化、性能、测试与仓库治理 |
+| [Beta 冲刺复盘](docs/beta冲刺复盘.md) | 语音延迟排查、持久化与浏览器测试的复盘，含博客叙事线、引用句与提交索引 |
+| [自动化测试操作指南](docs/自动化测试操作指南.md) | 测试同学按步骤跑全量 / 覆盖率 / 浏览器冒烟测试并截图取证 |
 | [成员分工与工作量](docs/alpha冲刺成员分工.md) | S1–S13 任务的交付物、人天与占比 |
 | [云端稳定性验证记录](docs/stability-check.md) | 冷启动、MCP 路径、PDF 字体、完整流程的实测数据 |
 | [真实模型冒烟回归记录](docs/smoke-real-llm.md) | 真 DeepSeek 跑完整链路的脚本、判定条件与实测记录 |
