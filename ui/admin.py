@@ -26,6 +26,7 @@ from agent.llm import (
 )
 from agent.orchestrator import InterviewConfig
 from agent.state import AGENT_LABELS, Phase
+from agent.store import Store, build_store
 from agent.telemetry import get_recorder
 from mcp_server import rubric
 from mcp_server.question_bank import (
@@ -71,9 +72,9 @@ def render() -> None:
     )
     st.markdown(
         components.banner(
-            "<b>真实数据与占位数据的边界</b>：题库统计、系统配置、本次会话的调用记录均来自系统真实数据，"
-            "只读不可改；<b>跨会话统计</b>（会话数、趋势、使用次数）需要持久化，本页以占位形式展示并标注"
-            "「占位 · 待 V2.2」，不编造接口。"
+            "<b>真实数据与占位数据的边界</b>：题库统计、系统配置、本次会话的调用记录与"
+            "<b>最近面试记录</b>均来自系统真实数据，只读不可改；<b>跨会话汇总指标</b>"
+            "（趋势、平均分、使用次数）仍以占位形式展示并标注「占位 · 待 V2.2」。"
         ),
         unsafe_allow_html=True,
     )
@@ -208,40 +209,85 @@ def render_overview() -> None:
         )
 
     st.markdown(
-        '<div class="ms-section">最近面试记录 <span class="ms-pill warn">占位</span></div>',
+        '<div class="ms-section">最近面试记录</div>',
         unsafe_allow_html=True,
     )
-    st.markdown(
-        _table(
-            ["会话", "岗位", "行业", "总分", "结论", "导出"],
-            [
-                ("S-20261111-01", "后端开发实习生", "互联网后端", "3.6", "基本达标", "MD / PDF"),
-                ("S-20261111-02", "算法工程师", "人工智能", "4.2", "表现出色", "MD"),
-                ("S-20261110-07", "数据分析师", "数据分析", "2.8", "存在明显缺口", "PDF"),
-                ("S-20261110-06", "前端开发", "互联网前端", "3.1", "基本达标", "MD / PDF"),
-            ],
-        ),
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<div class="ms-banner">上表为设计原型中的<b>占位数据</b>，不是系统产出。'
-        "系统当前无持久化：会话只活在浏览器会话里，关闭即丢，因此「最近面试记录」要等 V2.2 的"
-        "会话表才能真实呈现。</div>",
-        unsafe_allow_html=True,
-    )
+    _render_history()
     _render_pending_table()
+
+
+def _store() -> Store:
+    """复用与前台面试相同的存储实例，避免每次渲染都重建 Turso 客户端。"""
+    repo = st.session_state.get("store")
+    if repo is None:
+        repo = build_store()
+        st.session_state.store = repo
+    return repo
+
+
+def _render_history() -> None:
+    repo = _store()
+    try:
+        rows = repo.history(10)
+    except Exception:  # noqa: BLE001 - 只读页面不能因存储故障白屏
+        st.markdown(
+            '<div class="ms-note">历史记录读取失败，请检查 Turso 配置。</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    if repo.name == "none":
+        st.markdown(
+            '<div class="ms-note">当前<b>未配置持久化存储</b>，历史记录不会保存。'
+            "在 Streamlit Secrets 配置 <code>TURSO_DATABASE_URL</code> 与 "
+            "<code>TURSO_AUTH_TOKEN</code> 后重启应用即可。</div>",
+            unsafe_allow_html=True,
+        )
+        return
+
+    if not rows:
+        st.markdown(
+            '<div class="ms-note">还没有历史记录。在任意一端开始一场面试后，'
+            "这里会显示最近 10 场。</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            _table(
+                ["开始时间", "岗位", "行业", "进度", "总分", "结论", "阶段"],
+                [
+                    (
+                        _short_time(item.get("created_at")),
+                        item.get("role") or "未填写",
+                        item.get("industry") or "通用",
+                        f"{item.get('answered', 0)} / {item.get('total_questions', 0)}",
+                        f"{item['overall_score']} / 5" if item.get("overall_score") is not None else "—",
+                        item.get("verdict") or "—",
+                        _phase_name(item.get("phase")),
+                    )
+                    for item in rows
+                ],
+            ),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="ms-note">数据来自与前台共用的持久化存储；'
+            "Streamlit 与 Vercel 两端的面试都会写进同一份历史。</div>",
+            unsafe_allow_html=True,
+        )
+    st.button("刷新历史", key="history_refresh", width="stretch")
 
 
 def _render_pending_table() -> None:
     st.markdown(
-        '<div class="ms-section">需要持久化才能提供的指标 <span class="ms-pill warn">占位</span></div>',
+        '<div class="ms-section">跨会话汇总指标 <span class="ms-pill warn">占位</span></div>',
         unsafe_allow_html=True,
     )
     st.markdown(
         _table(
             ["指标", "状态", "依赖"],
             [
-                ("会话总数", "占位 · 待 V2.2", "interview_sessions 表"),
+                ("会话总数", "占位 · 待 V2.2", "会话表聚合"),
                 ("完成率", "占位 · 待 V2.2", "会话表 + phase 字段"),
                 ("平均总分", "占位 · 待 V2.2", "会话表 + overall_score"),
                 ("近 7 天趋势", "占位 · 待 V2.2", "会话表 + created_at"),
@@ -251,8 +297,8 @@ def _render_pending_table() -> None:
         unsafe_allow_html=True,
     )
     st.markdown(
-        '<div class="ms-note">这些指标不是没做，是数据根本没留下。Beta 方案：留在 Streamlit Cloud，'
-        "接外部托管数据库，见 <code>docs/prototype-api.md</code> §5.2。</div>",
+        '<div class="ms-note">原始会话已经落库，但面向后台的聚合接口尚未实现，'
+        "因此汇总指标仍标注为占位。见 <code>docs/prototype-api.md</code> §5.2。</div>",
         unsafe_allow_html=True,
     )
 
@@ -579,6 +625,29 @@ def _phase_label(phase: Phase | None) -> str:
         Phase.REPORT: "已出报告",
         Phase.DONE: "已完成",
     }.get(phase, str(phase.value))
+
+
+_PHASE_NAMES = {
+    "idle": "待录入",
+    "parse_resume": "解析简历",
+    "analyze_jd": "分析岗位",
+    "plan": "生成计划",
+    "interview": "面试进行中",
+    "cross_exam": "交叉拷问",
+    "evaluate": "评分汇总",
+    "report": "已出报告",
+    "done": "已完成",
+}
+
+
+def _phase_name(value: Any) -> str:
+    return _PHASE_NAMES.get(str(value or ""), str(value or "—"))
+
+
+def _short_time(value: Any) -> str:
+    if not value:
+        return "—"
+    return str(value).replace("T", " ").replace("+00:00", "").replace("Z", "")
 
 
 def _level(score: float) -> str:

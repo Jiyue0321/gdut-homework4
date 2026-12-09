@@ -137,8 +137,28 @@ def test_overview_marks_persistence_as_placeholder(admin: AppTest):
     html = _page_html(admin)
     assert "占位 · 待 V2.2" in html
     assert "数据占位版" in html
-    # 占位数字必须被明确标注，不能伪装成真实数据
-    assert "不是系统产出" in html
+    # 汇总指标仍明确标注为占位，不能伪装成真实数据
+    assert "跨会话汇总指标" in html
+
+
+def test_overview_lists_persisted_history(admin: AppTest):
+    from agent.store import InterviewRecord, MemoryStore
+
+    store = MemoryStore()
+    store.save_interview(InterviewRecord(
+        id="demo-1",
+        role="后端开发实习生",
+        industry="互联网后端",
+        phase="interview",
+        total_questions=6,
+        answered=1,
+    ))
+    admin.session_state["store"] = store
+    admin.run()
+    html = _page_html(admin)
+    assert "后端开发实习生" in html
+    assert "1 / 6" in html
+    assert "面试进行中" in html
 
 
 def test_bank_tab_lists_real_questions(admin: AppTest):
