@@ -1,12 +1,14 @@
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from streamlit.runtime import Runtime
 
 import interview_api
 from agent.config import LLMConfig, VoiceConfig
-from agent.state import FinalReport, TurnDecision
+from agent.state import FinalReport, Phase, TurnDecision
 from tests.fakes import make_question, make_score
 
 ANSWER = "我负责订单模块的缓存优化，完成压测后接口耗时从 800ms 降到 120ms。"
@@ -74,6 +76,10 @@ def test_full_interview_and_session_revision(api_client, fake_llm, resume_text, 
         assert response.status_code == 200, response.text
         state = response.json()
     assert state["phase"] == "report"
+    # 阶段已结束，再提交答案应被拒绝，而不是覆盖报告。
+    assert api_client.post(
+        f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+    ).status_code == 409
     assert state["report"]["cross_exam"]["scores"].keys() == {"hr", "tech", "pressure"}
     assert not state["has_narrative"]
     assert "internal fixture failure" not in state["error"]
@@ -186,3 +192,175 @@ def test_history_lists_started_interview(api_client, fake_llm, resume_text, jd_t
     assert item["phase"] == "interview"
     assert item["total_questions"] == 6
     assert item["answered"] == 0
+
+
+def test_start_rejects_industry_outside_question_bank(api_client, resume_text, jd_text):
+    response = api_client.put(
+        f"/api/interviews/{uuid4()}",
+        json={"resume": resume_text, "jd": jd_text, "industry": "不存在的行业"},
+    )
+    assert response.status_code == 422
+    assert "题库" in response.json()["detail"]
+
+
+def test_retry_is_rejected_when_phase_has_no_error(api_client, resume_text, jd_text):
+    url = f"/api/interviews/{uuid4()}"
+    state = api_client.put(url, json={"resume": resume_text, "jd": jd_text}).json()
+    response = api_client.post(f"{url}/retry", json={"revision": state["revision"]})
+    assert response.status_code == 409
+    assert "无需重试" in response.json()["detail"]
+
+
+def test_start_maps_orchestrator_exception_to_502(monkeypatch, api_client, resume_text, jd_text):
+    class FailingOrchestrator:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def start(self, *_args, **_kwargs):
+            raise RuntimeError("模型初始化爆炸")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(interview_api, "Orchestrator", FailingOrchestrator)
+    response = api_client.put(
+        f"/api/interviews/{uuid4()}", json={"resume": resume_text, "jd": jd_text}
+    )
+    assert response.status_code == 502
+    assert "无法启动面试" in response.json()["detail"]
+
+
+def test_start_maps_idle_session_to_public_error(monkeypatch, api_client, resume_text, jd_text):
+    class IdleOrchestrator:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def start(self, *_args, **_kwargs):
+            return SimpleNamespace(phase=Phase.IDLE, error="面试官没有给出问题，请重试")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(interview_api, "Orchestrator", IdleOrchestrator)
+    response = api_client.put(
+        f"/api/interviews/{uuid4()}", json={"resume": resume_text, "jd": jd_text}
+    )
+    assert response.status_code == 502
+    assert "没有给出下一题" in response.json()["detail"]
+
+
+def test_persistence_failure_does_not_break_interview(
+    api_client, local_store, monkeypatch, resume_text, jd_text
+):
+    def broken(_record):
+        raise RuntimeError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "save_interview", broken)
+    started = api_client.put(
+        f"/api/interviews/{uuid4()}", json={"resume": resume_text, "jd": jd_text}
+    )
+    assert started.status_code == 200
+    assert started.json()["phase"] == "interview"
+    assert api_client.get("/api/history").json()["items"] == []
+
+
+def test_persist_skips_session_that_never_started(local_store):
+    # 直接调用内部函数，确认空会话不会写库、也不会报错。
+    interview_api.persist(local_store, uuid4(), interview_api.Entry())
+    assert local_store.history() == []
+
+
+def test_asr_rejects_oversized_audio(monkeypatch, api_client):
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig(True, "app", "key", "sec"))
+    monkeypatch.setattr(interview_api, "ASR_MAX_BYTES", 4)
+    response = api_client.post(
+        "/api/asr", content=b"12345",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 413
+    assert "60 秒" in response.json()["detail"]
+
+
+def test_document_extract_rejects_wrong_content_type(api_client):
+    response = api_client.post("/api/documents/extract", params={"filename": "resume.txt"}, json={})
+    assert response.status_code == 415
+
+
+def test_document_extract_rejects_oversized_file(monkeypatch, api_client):
+    monkeypatch.setattr(interview_api, "MAX_BYTES", 4)
+    response = api_client.post(
+        "/api/documents/extract",
+        params={"filename": "resume.txt"},
+        content=b"12345",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 413
+    assert "10 MB" in response.json()["detail"]
+
+
+def test_document_extract_maps_unsupported_format_to_422(api_client):
+    response = api_client.post(
+        "/api/documents/extract",
+        params={"filename": "resume.exe"},
+        content=b"MZ",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 422
+    assert "仅支持" in response.json()["detail"]
+
+
+def test_interviews_rejects_concurrent_request_on_same_session():
+    interviews = interview_api.Interviews()
+    key = uuid4()
+    with interviews.use(key, create=True):
+        with pytest.raises(HTTPException) as error:
+            with interviews.use(key):
+                pass
+    assert error.value.status_code == 409
+    interviews.close()
+
+
+def test_interviews_limits_total_sessions(monkeypatch):
+    monkeypatch.setattr(interview_api, "MAX_SESSIONS", 1)
+    interviews = interview_api.Interviews()
+    with interviews.use(uuid4(), create=True):
+        with pytest.raises(HTTPException) as error:
+            with interviews.use(uuid4(), create=True):
+                pass
+    assert error.value.status_code == 503
+    interviews.close()
+
+
+def test_interviews_drops_expired_sessions(monkeypatch):
+    monkeypatch.setattr(interview_api, "SESSION_TTL", 0)
+    interviews = interview_api.Interviews()
+    stale = uuid4()
+    with interviews.use(stale, create=True):
+        pass
+    with interviews.use(uuid4(), create=True):
+        pass
+    assert stale not in interviews.entries
+    interviews.close()
+
+
+def test_current_session_requires_started_interview():
+    with pytest.raises(HTTPException) as error:
+        interview_api.current_session(interview_api.Entry())
+    assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("", ""),
+        ("大模型鉴权失败：bad key", "大模型鉴权失败"),
+        ("大模型响应超时", "大模型响应超时"),
+        ("没有拿到题目", "没有给出下一题"),
+        ("面试官没有给出问题，请重试", "没有给出下一题"),
+        ("其它内部错误", "面试处理失败"),
+    ],
+)
+def test_public_error_only_exposes_safe_messages(message, expected):
+    assert expected in interview_api.public_error(message) or (
+        expected == "" and interview_api.public_error(message) == ""
+    )
