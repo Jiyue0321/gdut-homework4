@@ -392,3 +392,56 @@ def test_turso_ensure_is_idempotent(monkeypatch):
     store.ensure()
     store.ensure()
     assert len(calls) == 1
+
+
+def test_memory_store_saves_and_loads_session_state():
+    store = MemoryStore()
+    state = {"revision": 2, "created_at": "t0", "session": {"phase": "interview", "turns": []}}
+    store.save_state("a", state)
+    loaded = store.load_state("a")
+    assert loaded == state
+    # 返回的是副本，外部改动不影响存储内容。
+    loaded["revision"] = 99
+    assert store.load_state("a")["revision"] == 2
+    store.delete_state("a")
+    assert store.load_state("a") is None
+
+
+def test_null_store_session_state_is_a_no_op():
+    store = NullStore()
+    store.save_state("a", {"revision": 1})
+    assert store.load_state("a") is None
+    assert store.delete_state("a") is None
+
+
+def test_turso_state_roundtrip_sql(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        calls.append(json.loads(data))
+        return FakeResponse(
+            body=ok_result([[{"type": "text", "value": '{"revision": 3}'}]])
+        )
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.save_state("a", {"revision": 3})
+    upsert = calls[-1]["requests"][0]["stmt"]
+    assert "insert into session_states" in upsert["sql"]
+    assert upsert["args"][0] == {"type": "text", "value": "a"}
+    assert json.loads(upsert["args"][1]["value"]) == {"revision": 3}
+
+    assert store.load_state("a") == {"revision": 3}
+    assert "select state from session_states" in calls[-1]["requests"][0]["stmt"]["sql"]
+
+    store.delete_state("a")
+    assert "delete from session_states" in calls[-1]["requests"][0]["stmt"]["sql"]
+
+
+def test_turso_load_state_raises_on_corrupt_json(monkeypatch):
+    monkeypatch.setattr(
+        "requests.post",
+        lambda *a, **k: FakeResponse(body=ok_result([[{"type": "text", "value": "not-json"}]])),
+    )
+    with pytest.raises(StoreError):
+        TursoStore("https://db.turso.io", "tok").load_state("a")

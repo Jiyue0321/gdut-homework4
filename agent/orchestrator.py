@@ -113,6 +113,77 @@ class InterviewSession:
             return {}
         return {c.name: c.weight for c in self.competency_model.competencies}
 
+    def to_state(self) -> dict[str, Any]:
+        """导出可序列化的会话状态：用于落库后在进程重启时恢复。
+
+        ``prefetched`` 是线程池 Future，属于运行时字段，不参与序列化。
+        """
+        return {
+            "phase": self.phase.value,
+            "resume_text": self.resume_text,
+            "jd_text": self.jd_text,
+            "role_title": self.role_title,
+            "industry": self.industry,
+            "profile": self.profile.model_dump() if self.profile else None,
+            "competency_model": (
+                self.competency_model.model_dump() if self.competency_model else None
+            ),
+            "radar": self.radar,
+            "gaps": self.gaps,
+            "plan": self.plan.model_dump() if self.plan else None,
+            "slot_index": self.slot_index,
+            "current_question": (
+                self.current_question.model_dump() if self.current_question else None
+            ),
+            "current_agent": self.current_agent,
+            "turns": [turn.model_dump() for turn in self.turns],
+            "cross_exam": self.cross_exam.model_dump() if self.cross_exam else None,
+            "report_data": self.report_data,
+            "narrative": self.narrative,
+            "followup_used": self.followup_used,
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_state(cls, data: Mapping[str, Any]) -> "InterviewSession":
+        """从 ``to_state()`` 的结果重建会话；缺字段走默认值，容错旧数据。"""
+        return cls(
+            phase=Phase(data.get("phase", Phase.IDLE.value)),
+            resume_text=data.get("resume_text", ""),
+            jd_text=data.get("jd_text", ""),
+            role_title=data.get("role_title", ""),
+            industry=data.get("industry", "通用"),
+            profile=(
+                ResumeProfile.model_validate(data["profile"])
+                if data.get("profile") else None
+            ),
+            competency_model=(
+                CompetencyModel.model_validate(data["competency_model"])
+                if data.get("competency_model") else None
+            ),
+            radar=list(data.get("radar") or []),
+            gaps=list(data.get("gaps") or []),
+            plan=(
+                InterviewPlan.model_validate(data["plan"])
+                if data.get("plan") else None
+            ),
+            slot_index=int(data.get("slot_index", 0)),
+            current_question=(
+                Question.model_validate(data["current_question"])
+                if data.get("current_question") else None
+            ),
+            current_agent=data.get("current_agent", "hr"),
+            turns=[Turn.model_validate(turn) for turn in data.get("turns") or []],
+            cross_exam=(
+                CrossExam.model_validate(data["cross_exam"])
+                if data.get("cross_exam") else None
+            ),
+            report_data=dict(data.get("report_data") or {}),
+            narrative=dict(data.get("narrative") or {}),
+            followup_used=bool(data.get("followup_used", False)),
+            error=data.get("error", ""),
+        )
+
 
 class ChatProvider(Protocol):
     def chat_json(self, messages: Any, schema: Any, **kwargs: Any) -> Any: ...

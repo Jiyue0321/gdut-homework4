@@ -405,3 +405,25 @@ def test_retry_regenerates_failed_report():
     session = orchestrator.retry(session)
     assert session.phase.value == "done"
     assert session.narrative["action_plan"]
+
+
+def test_session_state_roundtrip_keeps_progress():
+    orchestrator = make_orchestrator(build_fake_llm())
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "后端开发实习生")
+    session = orchestrator.answer(session, "我用唯一索引保证幂等，压测 QPS 从 200 提升到 900。")
+    assert session.turns
+
+    restored = InterviewSession.from_state(session.to_state())
+    assert restored.phase == session.phase
+    assert restored.role_title == session.role_title
+    assert restored.industry == session.industry
+    assert restored.slot_index == session.slot_index
+    assert restored.profile == session.profile
+    assert restored.plan == session.plan
+    assert restored.current_question == session.current_question
+    assert restored.current_agent == session.current_agent
+    assert [turn.model_dump() for turn in restored.turns] == [
+        turn.model_dump() for turn in session.turns
+    ]
+    # 运行时预取字段不参与序列化，恢复后为空。
+    assert restored.prefetched is None

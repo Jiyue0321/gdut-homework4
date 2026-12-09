@@ -439,3 +439,72 @@ def test_public_error_only_exposes_safe_messages(message, expected):
     assert expected in interview_api.public_error(message) or (
         expected == "" and interview_api.public_error(message) == ""
     )
+
+
+def test_session_recovers_after_process_restart(api_client, resume_text, jd_text):
+    """模拟进程重启：新 app 只有持久化层，仍能从同一 ID 续答。"""
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    start_input = {"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+
+    with TestClient(interview_api.create_app()) as first:
+        state = first.put(url, json=start_input).json()
+        state = first.post(
+            f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+        ).json()
+        assert state["revision"] == 1
+        expected_question = state["question"]["text"]
+
+    with TestClient(interview_api.create_app()) as second:
+        restored = second.get(url)
+        assert restored.status_code == 200
+        body = restored.json()
+        assert body["revision"] == 1
+        assert body["question"]["text"] == expected_question
+        assert len(body["turns"]) == 1
+
+        advanced = second.post(
+            f"{url}/answers", json={"revision": 1, "answer": ANSWER}
+        )
+        assert advanced.status_code == 200
+        assert advanced.json()["revision"] == 2
+
+
+def test_finished_session_exports_report_after_restart(api_client, resume_text, jd_text):
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    start_input = {"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+
+    with TestClient(interview_api.create_app()) as first:
+        state = first.put(url, json=start_input).json()
+        for _ in range(10):
+            if state["phase"] in {"report", "done"}:
+                break
+            response = first.post(
+                f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+            )
+            assert response.status_code == 200, response.text
+            state = response.json()
+        assert state["phase"] == "done"
+
+    with TestClient(interview_api.create_app()) as second:
+        report = second.get(f"{url}/report/md")
+        assert report.status_code == 200
+        assert report.text.strip()
+
+
+def test_restore_returns_404_when_state_missing(api_client):
+    assert api_client.get(f"/api/interviews/{uuid4()}").status_code == 404
+
+
+def test_end_interview_clears_persisted_state(api_client, resume_text, jd_text):
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    start_input = {"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+
+    with TestClient(interview_api.create_app()) as first:
+        assert first.put(url, json=start_input).status_code == 200
+        assert first.delete(url).status_code == 204
+
+    with TestClient(interview_api.create_app()) as second:
+        assert second.get(url).status_code == 404

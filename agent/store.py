@@ -47,6 +47,13 @@ SCHEMA = (
         primary key (interview_id, turn_index)
     )
     """,
+    """
+    create table if not exists session_states (
+        interview_id text primary key,
+        state text not null,
+        updated_at text not null
+    )
+    """,
 )
 
 HISTORY_COLUMNS = (
@@ -109,6 +116,9 @@ class Store(Protocol):
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int: ...
     def find(self, interview_id: str) -> dict[str, Any] | None: ...
     def answers(self, interview_id: str) -> list[dict[str, Any]]: ...
+    def save_state(self, interview_id: str, state: dict[str, Any]) -> None: ...
+    def load_state(self, interview_id: str) -> dict[str, Any] | None: ...
+    def delete_state(self, interview_id: str) -> None: ...
     def close(self) -> None: ...
 
 
@@ -173,6 +183,15 @@ class NullStore:
     def answers(self, interview_id: str) -> list[dict[str, Any]]:
         return []
 
+    def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
+        return None
+
+    def load_state(self, interview_id: str) -> dict[str, Any] | None:
+        return None
+
+    def delete_state(self, interview_id: str) -> None:
+        return None
+
     def close(self) -> None:
         return None
 
@@ -185,6 +204,7 @@ class MemoryStore:
     def __init__(self) -> None:
         self._interviews: dict[str, InterviewRecord] = {}
         self._answers: dict[tuple[str, int], AnswerRecord] = {}
+        self._states: dict[str, dict[str, Any]] = {}
         self._lock = Lock()
 
     def save_interview(self, record: InterviewRecord) -> None:
@@ -251,6 +271,19 @@ class MemoryStore:
             for record in self.records(interview_id)
         ]
 
+    def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
+        with self._lock:
+            self._states[interview_id] = json.loads(json.dumps(state, ensure_ascii=False))
+
+    def load_state(self, interview_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            state = self._states.get(interview_id)
+        return json.loads(json.dumps(state, ensure_ascii=False)) if state else None
+
+    def delete_state(self, interview_id: str) -> None:
+        with self._lock:
+            self._states.pop(interview_id, None)
+
     def close(self) -> None:
         return None
 
@@ -315,6 +348,14 @@ on conflict(interview_id, turn_index) do update set
     answer = excluded.answer,
     score = excluded.score,
     is_followup = excluded.is_followup
+"""
+
+STATE_UPSERT = """
+insert into session_states (interview_id, state, updated_at)
+values (?, ?, ?)
+on conflict(interview_id) do update set
+    state = excluded.state,
+    updated_at = excluded.updated_at
 """
 
 
@@ -463,6 +504,41 @@ class TursoStore:
             item["index"] = item.pop("turn_index")
             item["is_followup"] = bool(item["is_followup"])
         return items
+
+    def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
+        self.ensure()
+        self.execute([
+            statement(STATE_UPSERT, (
+                interview_id,
+                json.dumps(state, ensure_ascii=False),
+                now(),
+            )),
+        ])
+
+    def load_state(self, interview_id: str) -> dict[str, Any] | None:
+        self.ensure()
+        [result] = self.execute([
+            statement(
+                "select state from session_states where interview_id = ? limit 1",
+                (interview_id,),
+            ),
+        ])
+        rows = result.get("rows") or []
+        if not rows:
+            return None
+        raw = decode(rows[0][0])
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise StoreError("会话状态损坏，无法恢复。") from exc
+
+    def delete_state(self, interview_id: str) -> None:
+        self.ensure()
+        self.execute([
+            statement("delete from session_states where interview_id = ?", (interview_id,)),
+        ])
 
     def close(self) -> None:
         return None

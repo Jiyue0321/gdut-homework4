@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field
+import logging
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Annotated, Iterator, Literal
+from typing import Annotated, Callable, Iterator, Literal
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID
 
@@ -44,6 +45,7 @@ from mcp_server.question_bank import INDUSTRY_KEYWORDS, industries_in_bank, load
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_TTL = 60 * 60
 MAX_SESSIONS = 64
+logger = logging.getLogger(__name__)
 SourceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_BYTES)]
 PROMPT_NAMES = (
     "RESUME_ANALYST", "JD_ANALYST", "INTERVIEWER_CONTEXT", "INTERVIEWER_SCORE_RULES",
@@ -91,7 +93,9 @@ class Interviews:
         self.lock = Lock()
 
     @contextmanager
-    def use(self, key: UUID, *, create: bool = False) -> Iterator[Entry]:
+    def use(
+        self, key: UUID, *, create: bool = False, restore: Callable[[], Entry | None] | None = None
+    ) -> Iterator[Entry]:
         with self.lock:
             expired = [
                 identifier for identifier, entry in self.entries.items()
@@ -102,11 +106,18 @@ class Interviews:
 
             entry = self.entries.get(key)
             if entry is None:
-                if not create:
-                    raise HTTPException(404, "面试会话已结束或过期，请重新开始。")
-                if len(self.entries) >= MAX_SESSIONS:
+                # 内存未命中且允许恢复时，从持久化层重建会话（进程重启/多 worker 场景）。
+                entry = restore() if restore is not None and not create else None
+                if entry is None:
+                    if not create:
+                        raise HTTPException(404, "面试会话已结束或过期，请重新开始。")
+                    if len(self.entries) >= MAX_SESSIONS:
+                        raise HTTPException(503, "当前会话数已达上限，请稍后再试。")
+                    entry = Entry()
+                elif len(self.entries) >= MAX_SESSIONS:
+                    entry.close()
                     raise HTTPException(503, "当前会话数已达上限，请稍后再试。")
-                entry = self.entries[key] = Entry()
+                self.entries[key] = entry
             if not entry.lock.acquire(blocking=False):
                 raise HTTPException(409, "当前面试仍在处理上一请求，请稍候。")
         try:
@@ -189,7 +200,46 @@ def snapshot(entry: Entry) -> dict:
 
 def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
     """把当前会话写入持久化层。失败只记日志，绝不打断面试主流程。"""
-    persist_session(repo, str(interview_id), entry.session, created_at=entry.created_at)
+    persist_session(
+        repo, str(interview_id), entry.session,
+        created_at=entry.created_at, revision=entry.revision,
+    )
+
+
+def restore_entry(repo: Store, interview_id: UUID) -> Entry | None:
+    """从持久化层重建会话与编排器；内存未命中时调用。
+
+    状态损坏、配置缺失或工具装配失败都视为无法恢复，返回 None 由调用方返回 404。
+    """
+    try:
+        state = repo.load_state(str(interview_id))
+    except StoreError as exc:
+        logger.warning("读取会话状态失败：%s", interview_id, exc_info=True)
+        return None
+    if not state or not state.get("session"):
+        return None
+    try:
+        session = InterviewSession.from_state(state["session"])
+        config = load_config()
+        recorder = Recorder()
+        client = LLMClient(config)
+        tools = InstrumentedTools(open_tools(config), recorder)
+        orchestrator = Orchestrator(
+            CountingChat(client, recorder), tools,
+            InterviewConfig(industry=session.industry),
+        )
+        return Entry(
+            created_at=state.get("created_at") or store_now(),
+            recorder=recorder,
+            session=session,
+            orchestrator=orchestrator,
+            client=client,
+            tools=tools,
+            revision=int(state.get("revision") or 0),
+        )
+    except Exception:  # noqa: BLE001 - 恢复失败按「会话不存在」处理
+        logger.warning("恢复会话失败：%s", interview_id, exc_info=True)
+        return None
 
 
 def create_app(
@@ -354,12 +404,16 @@ def create_app(
 
     @application.get("/api/interviews/{interview_id}")
     def get_interview(interview_id: UUID4):
-        with interviews.use(interview_id) as entry:
+        with interviews.use(
+            interview_id, restore=lambda: restore_entry(repo, interview_id)
+        ) as entry:
             return snapshot(entry)
 
     @application.post("/api/interviews/{interview_id}/answers")
     def answer(interview_id: UUID4, body: AnswerBody):
-        with interviews.use(interview_id) as entry:
+        with interviews.use(
+            interview_id, restore=lambda: restore_entry(repo, interview_id)
+        ) as entry:
             session = current_session(entry)
             check_revision(entry, body.revision)
             if session.phase != Phase.INTERVIEW or session.current_question is None:
@@ -375,7 +429,9 @@ def create_app(
 
     @application.post("/api/interviews/{interview_id}/retry")
     def retry(interview_id: UUID4, body: RevisionBody):
-        with interviews.use(interview_id) as entry:
+        with interviews.use(
+            interview_id, restore=lambda: restore_entry(repo, interview_id)
+        ) as entry:
             session = current_session(entry)
             check_revision(entry, body.revision)
             if not session.error or session.current_question is not None:
@@ -388,7 +444,9 @@ def create_app(
 
     @application.get("/api/interviews/{interview_id}/report/{format}")
     def download_report(interview_id: UUID4, format: Literal["md", "pdf"]):
-        with interviews.use(interview_id) as entry:
+        with interviews.use(
+            interview_id, restore=lambda: restore_entry(repo, interview_id)
+        ) as entry:
             session = current_session(entry)
             if not session.finished:
                 raise HTTPException(409, "面试复盘尚未生成。")
@@ -411,6 +469,10 @@ def create_app(
     def end_interview(interview_id: UUID4):
         with interviews.use(interview_id):
             interviews.remove(interview_id)
+        try:
+            repo.delete_state(str(interview_id))
+        except StoreError as exc:
+            logger.warning("删除会话状态失败：%s", interview_id, exc_info=True)
         return Response(status_code=204)
 
     if serve_frontend and (DIST / "index.html").is_file():

@@ -14,9 +14,12 @@ logger = logging.getLogger(__name__)
 
 
 def persist_session(
-    repo: Store, interview_id: str, session: Any, *, created_at: str
+    repo: Store, interview_id: str, session: Any, *, created_at: str, revision: int = 0
 ) -> None:
-    """把一次面试的会话概要与逐题记录 upsert 到存储层。"""
+    """把一次面试的会话概要与逐题记录 upsert 到存储层。
+
+    同时保存一份可序列化的完整会话状态，供进程重启后恢复续答与报告导出。
+    """
     if session is None:
         return
     report = session.report_data or {}
@@ -44,5 +47,10 @@ def persist_session(
                 score=turn.score.overall,
                 is_followup=turn.is_followup,
             ))
+        repo.save_state(interview_id, {
+            "revision": revision,
+            "created_at": created_at,
+            "session": session.to_state(),
+        })
     except Exception:  # noqa: BLE001 - 存储是增强项，不能影响正常面试
         logger.warning("面试记录写入失败，已跳过：%s", interview_id, exc_info=True)
