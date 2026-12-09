@@ -83,6 +83,31 @@ def test_memory_store_sorts_history_and_honours_limit():
     assert len(store.history()) == 3
 
 
+def test_memory_store_paginates_and_filters_history():
+    store = MemoryStore()
+    for index in range(60):
+        store.save_interview(InterviewRecord(
+            id=f"i{index:02d}",
+            industry="互联网后端" if index % 2 else "通用",
+            phase="done" if index < 30 else "interview",
+            updated_at=f"2026-12-09T00:{index:02d}:00+00:00",
+        ))
+
+    page = store.history(limit=10, offset=50)
+    assert [item["id"] for item in page] == [
+        f"i{index:02d}" for index in range(9, -1, -1)
+    ]
+    assert store.count() == 60
+    assert store.count(industry="通用") == 30
+    assert store.count(phase="done") == 30
+    assert store.count(industry="通用", phase="done") == 15
+
+    filtered = store.history(limit=5, industry="互联网后端")
+    assert len(filtered) == 5
+    assert all(item["industry"] == "互联网后端" for item in filtered)
+    assert store.history(limit=5, offset=100) == []
+
+
 def test_memory_store_keeps_answers_per_interview():
     store = MemoryStore()
     store.save_answer(AnswerRecord(interview_id="a", index=1, score=4))
@@ -120,6 +145,8 @@ def test_null_store_is_a_no_op():
     store.save_interview(InterviewRecord(id="a"))
     store.save_answer(AnswerRecord(interview_id="a", index=0))
     assert store.history() == []
+    assert store.history(10, 0, industry="通用", phase="done") == []
+    assert store.count() == 0
     assert store.find("a") is None
     assert store.answers("a") == []
     assert store.name == "none"
@@ -249,6 +276,44 @@ def test_turso_find_reads_single_interview(monkeypatch):
 def test_turso_find_returns_none_when_missing(monkeypatch):
     monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=ok_result()))
     assert TursoStore("https://db.turso.io", "tok").find("missing") is None
+
+
+def test_turso_history_applies_filters_and_offset(monkeypatch):
+    payloads: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        payloads.append(json.loads(data))
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    assert store.history(10, 20, industry="互联网后端", phase="done") == []
+    stmt = payloads[-1]["requests"][0]["stmt"]
+    assert "where industry = ? and phase = ?" in stmt["sql"]
+    assert "limit ? offset ?" in stmt["sql"]
+    assert stmt["args"] == [
+        {"type": "text", "value": "互联网后端"},
+        {"type": "text", "value": "done"},
+        {"type": "integer", "value": "10"},
+        {"type": "integer", "value": "20"},
+    ]
+
+
+def test_turso_count_reads_total(monkeypatch):
+    payloads: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        payloads.append(json.loads(data))
+        return FakeResponse(
+            body=ok_result([[{"type": "integer", "value": "42"}]])
+        )
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    assert store.count(industry="通用") == 42
+    stmt = payloads[-1]["requests"][0]["stmt"]
+    assert "select count(*) from interviews where industry = ?" in stmt["sql"]
+    assert stmt["args"] == [{"type": "text", "value": "通用"}]
 
 
 def test_turso_answers_reads_rows_in_order(monkeypatch):

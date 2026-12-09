@@ -98,10 +98,33 @@ class Store(Protocol):
 
     def save_interview(self, record: InterviewRecord) -> None: ...
     def save_answer(self, record: AnswerRecord) -> None: ...
-    def history(self, limit: int = 20) -> list[dict[str, Any]]: ...
+    def history(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        industry: str | None = None,
+        phase: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def count(self, *, industry: str | None = None, phase: str | None = None) -> int: ...
     def find(self, interview_id: str) -> dict[str, Any] | None: ...
     def answers(self, interview_id: str) -> list[dict[str, Any]]: ...
     def close(self) -> None: ...
+
+
+def where_clause(
+    industry: str | None = None, phase: str | None = None
+) -> tuple[str, list[Any]]:
+    """拼出固定的过滤条件；列名写死，值一律走参数，避免拼接注入。"""
+    clauses: list[str] = []
+    args: list[Any] = []
+    if industry:
+        clauses.append("industry = ?")
+        args.append(industry)
+    if phase:
+        clauses.append("phase = ?")
+        args.append(phase)
+    return (f" where {' and '.join(clauses)}" if clauses else "", args)
 
 
 def summary(record: InterviewRecord) -> dict[str, Any]:
@@ -131,8 +154,18 @@ class NullStore:
     def save_answer(self, record: AnswerRecord) -> None:
         return None
 
-    def history(self, limit: int = 20) -> list[dict[str, Any]]:
+    def history(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        industry: str | None = None,
+        phase: str | None = None,
+    ) -> list[dict[str, Any]]:
         return []
+
+    def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
+        return 0
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
         return None
@@ -174,12 +207,31 @@ class MemoryStore:
                 if identifier == interview_id
             ]
 
-    def history(self, limit: int = 20) -> list[dict[str, Any]]:
+    def history(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        industry: str | None = None,
+        phase: str | None = None,
+    ) -> list[dict[str, Any]]:
+        matching = self._matching(industry, phase)
+        ordered = sorted(matching, key=lambda item: item.updated_at, reverse=True)
+        return [summary(item) for item in ordered[offset:offset + limit]]
+
+    def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
+        return len(self._matching(industry, phase))
+
+    def _matching(
+        self, industry: str | None, phase: str | None
+    ) -> list[InterviewRecord]:
         with self._lock:
-            ordered = sorted(
-                self._interviews.values(), key=lambda item: item.updated_at, reverse=True
-            )
-        return [summary(item) for item in ordered[:limit]]
+            values = list(self._interviews.values())
+        return [
+            item for item in values
+            if (not industry or item.industry == industry)
+            and (not phase or item.phase == phase)
+        ]
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -350,18 +402,35 @@ class TursoStore:
             )),
         ])
 
-    def history(self, limit: int = 20) -> list[dict[str, Any]]:
+    def history(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        industry: str | None = None,
+        phase: str | None = None,
+    ) -> list[dict[str, Any]]:
         self.ensure()
+        where, args = where_clause(industry, phase)
         sql = (
-            f"select {', '.join(HISTORY_COLUMNS)} from interviews "
-            "order by updated_at desc limit ?"
+            f"select {', '.join(HISTORY_COLUMNS)} from interviews{where} "
+            "order by updated_at desc limit ? offset ?"
         )
-        [result] = self.execute([statement(sql, (limit,))])
+        [result] = self.execute([statement(sql, (*args, limit, offset))])
         rows = result.get("rows") or []
         return [
             {name: decode(cell) for name, cell in zip(HISTORY_COLUMNS, row, strict=False)}
             for row in rows
         ]
+
+    def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
+        self.ensure()
+        where, args = where_clause(industry, phase)
+        [result] = self.execute([
+            statement(f"select count(*) from interviews{where}", args),
+        ])
+        rows = result.get("rows") or []
+        return int(decode(rows[0][0]) or 0) if rows else 0
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
         self.ensure()

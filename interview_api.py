@@ -262,8 +262,19 @@ def create_app(
         return {"questions": load_bank(), "industries": industries_in_bank()}
 
     @application.get("/api/history")
-    def history(limit: Annotated[int, Query(ge=1, le=50)] = 20):
-        return {"items": repo.history(limit), "storage": repo.name}
+    def history(
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        industry: Annotated[str | None, Query(min_length=1, max_length=30)] = None,
+        phase: Annotated[str | None, Query(min_length=1, max_length=30)] = None,
+    ):
+        return {
+            "items": repo.history(limit, offset, industry=industry, phase=phase),
+            "total": repo.count(industry=industry, phase=phase),
+            "limit": limit,
+            "offset": offset,
+            "storage": repo.name,
+        }
 
     @application.get("/api/history/{interview_id}")
     def history_detail(interview_id: UUID4):

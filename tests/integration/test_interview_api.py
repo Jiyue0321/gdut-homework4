@@ -9,6 +9,7 @@ from streamlit.runtime import Runtime
 import interview_api
 from agent.config import LLMConfig, VoiceConfig
 from agent.state import FinalReport, Phase, TurnDecision
+from agent.store import InterviewRecord
 from tests.fakes import make_question, make_score
 
 ANSWER = "我负责订单模块的缓存优化，完成压测后接口耗时从 800ms 降到 120ms。"
@@ -187,11 +188,44 @@ def test_history_lists_started_interview(api_client, fake_llm, resume_text, jd_t
     assert started.status_code == 200
     body = api_client.get("/api/history?limit=5").json()
     assert body["storage"] == "memory"
+    assert body["total"] == 1
+    assert body["limit"] == 5
+    assert body["offset"] == 0
     assert len(body["items"]) == 1
     item = body["items"][0]
     assert item["phase"] == "interview"
     assert item["total_questions"] == 6
     assert item["answered"] == 0
+
+
+def test_history_supports_pagination_and_filters(api_client, local_store):
+    for index in range(60):
+        local_store.save_interview(InterviewRecord(
+            id=f"i{index:02d}",
+            industry="互联网后端" if index % 2 else "通用",
+            phase="done" if index < 30 else "interview",
+            updated_at=f"2026-12-09T00:{index:02d}:00+00:00",
+        ))
+
+    body = api_client.get("/api/history?limit=10&offset=50").json()
+    assert body["total"] == 60
+    assert body["limit"] == 10
+    assert body["offset"] == 50
+    assert [item["id"] for item in body["items"]] == [
+        f"i{index:02d}" for index in range(9, -1, -1)
+    ]
+
+    filtered = api_client.get(
+        "/api/history?industry=互联网后端&phase=done&limit=5"
+    ).json()
+    assert filtered["total"] == 15
+    assert len(filtered["items"]) == 5
+    assert all(item["industry"] == "互联网后端" for item in filtered["items"])
+    assert all(item["phase"] == "done" for item in filtered["items"])
+
+
+def test_history_rejects_negative_offset(api_client):
+    assert api_client.get("/api/history?offset=-1").status_code == 422
 
 
 def test_history_detail_returns_summary_and_answers(
