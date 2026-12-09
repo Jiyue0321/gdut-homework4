@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field
-import logging
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -31,14 +30,9 @@ from agent.llm import (
     LLMClient,
 )
 from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
+from agent.persistence import persist_session
 from agent.state import AGENT_LABELS, Phase
-from agent.store import (
-    AnswerRecord,
-    InterviewRecord,
-    Store,
-    build_store,
-    now as store_now,
-)
+from agent.store import Store, build_store, now as store_now
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
 from agent.tools import ToolProvider, open_tools
 from agent.voice import build_asr
@@ -50,7 +44,6 @@ from mcp_server.question_bank import INDUSTRY_KEYWORDS, industries_in_bank, load
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_TTL = 60 * 60
 MAX_SESSIONS = 64
-logger = logging.getLogger(__name__)
 SourceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_BYTES)]
 PROMPT_NAMES = (
     "RESUME_ANALYST", "JD_ANALYST", "INTERVIEWER_CONTEXT", "INTERVIEWER_SCORE_RULES",
@@ -195,37 +188,8 @@ def snapshot(entry: Entry) -> dict:
 
 
 def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
-    """把当前会话写入持久化层。写失败只记日志，绝不打断面试主流程。"""
-    session = entry.session
-    if session is None:
-        return
-    report = session.report_data or {}
-    try:
-        repo.save_interview(InterviewRecord(
-            id=str(interview_id),
-            role=session.role_title,
-            industry=session.industry,
-            phase=session.phase.value,
-            total_questions=len(session.plan.slots) if session.plan else 0,
-            answered=len(session.turns),
-            overall_score=report.get("overall_score"),
-            verdict=str(report.get("verdict") or ""),
-            resume_chars=len(session.resume_text),
-            jd_chars=len(session.jd_text),
-            created_at=entry.created_at,
-        ))
-        for index, turn in enumerate(session.turns):
-            repo.save_answer(AnswerRecord(
-                interview_id=str(interview_id),
-                index=index,
-                agent=turn.agent,
-                question=turn.question,
-                answer=turn.answer,
-                score=turn.score.overall,
-                is_followup=turn.is_followup,
-            ))
-    except Exception:  # noqa: BLE001 - 存储是增强项，不能影响正常面试
-        logger.warning("面试记录写入失败，已跳过：%s", interview_id, exc_info=True)
+    """把当前会话写入持久化层。失败只记日志，绝不打断面试主流程。"""
+    persist_session(repo, str(interview_id), entry.session, created_at=entry.created_at)
 
 
 def create_app(

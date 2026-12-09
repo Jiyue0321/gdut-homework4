@@ -154,6 +154,45 @@ def test_selected_industry_flows_into_session(app: AppTest):
     assert session.phase.value == "interview"
 
 
+def test_streamlit_interview_is_persisted(monkeypatch):
+    """Streamlit 端也要写库，否则 Vercel 后台的历史记录永远为空。"""
+    from agent.store import MemoryStore
+    import ui.front
+
+    store = MemoryStore()
+    monkeypatch.setattr(ui.front, "build_store", lambda: store)
+    monkeypatch.setattr(
+        "agent.config.load_config",
+        lambda: LLMConfig(base_url="https://example.invalid", api_key="<REDACTED:credential>", model="fake"),
+    )
+    monkeypatch.setattr("agent.llm.LLMClient", FakeClient)
+    monkeypatch.setattr("agent.tools.open_tools", lambda _config: LocalTools())
+
+    test_app = AppTest.from_file(str(APP_PATH), default_timeout=TIMEOUT)
+    test_app.run()
+    test_app.text_area(key="resume_text").set_value(RESUME_TEXT)
+    test_app.text_area(key="jd_text").set_value(JD_TEXT)
+    test_app.run()
+    _button(test_app, "开始面试").click()
+    test_app.run()
+
+    [record] = store.history()
+    assert record["phase"] == "interview"
+    assert record["answered"] == 0
+    assert record["role"]
+
+    session = test_app.session_state["session"]
+    test_app.text_area(key=f"answer_input_{len(session.turns)}").set_value(
+        "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。"
+    )
+    _button(test_app, "提交回答").click()
+    test_app.run()
+
+    [record] = store.history()
+    assert record["answered"] == 1
+    assert len(store.records(record["id"])) == 1
+
+
 def test_full_interview_reaches_report(app: AppTest):
     app.text_area(key="resume_text").set_value(RESUME_TEXT)
     app.text_area(key="jd_text").set_value(JD_TEXT)

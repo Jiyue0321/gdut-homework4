@@ -6,15 +6,36 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import streamlit as st
 
 from agent import config as agent_config
 from agent import llm as agent_llm
 from agent import tools as agent_tools
 from agent.orchestrator import InterviewConfig, Orchestrator
+from agent.persistence import persist_session
 from agent.state import Phase
+from agent.store import build_store, now as store_now
 from agent.telemetry import CountingChat, InstrumentedTools, get_recorder
 from ui import interview, report, shell
+
+
+def _persist(session) -> None:
+    """把 Streamlit 端的面试写入与 FastAPI 相同的存储层。"""
+    if session is None:
+        return
+    repo = st.session_state.get("store")
+    if repo is None:
+        repo = build_store()
+        st.session_state.store = repo
+    interview_id = st.session_state.get("interview_id")
+    if not interview_id:
+        interview_id = st.session_state.interview_id = str(uuid4())
+    created_at = st.session_state.get("interview_created_at")
+    if not created_at:
+        created_at = st.session_state.interview_created_at = store_now()
+    persist_session(repo, interview_id, session, created_at=created_at)
 
 
 def _get_context():
@@ -52,6 +73,7 @@ def _new_interview(
         return None
     st.session_state.session = session
     st.session_state.orchestrator = orchestrator
+    _persist(session)
     return session
 
 
@@ -107,10 +129,13 @@ def render() -> None:
             with st.spinner("正在重新生成复盘结论…"):
                 session = orchestrator.retry(session)
             st.session_state.session = session
+            _persist(session)
             st.rerun()
         if st.button("再面一次", width="stretch"):
             st.session_state.pop("session", None)
             st.session_state.pop("orchestrator", None)
+            st.session_state.pop("interview_id", None)
+            st.session_state.pop("interview_created_at", None)
             st.rerun()
         return
 
@@ -122,6 +147,7 @@ def render() -> None:
         with st.spinner("面试官正在看你的回答…"):
             session = orchestrator.answer(session, answer)
         st.session_state.session = session
+        _persist(session)
         if session.error:
             st.error(session.error)
         st.rerun()
@@ -131,4 +157,5 @@ def render() -> None:
             with st.spinner("正在重试…"):
                 session = orchestrator.retry(session)
             st.session_state.session = session
+            _persist(session)
             st.rerun()
