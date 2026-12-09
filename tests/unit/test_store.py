@@ -98,6 +98,12 @@ def test_null_store_is_a_no_op():
     store.save_answer(AnswerRecord(interview_id="a", index=0))
     assert store.history() == []
     assert store.name == "none"
+    assert store.close() is None
+
+
+def test_decode_passes_through_non_pipeline_cells():
+    assert decode("plain") == "plain"
+    assert decode(3) == 3
 
 
 @pytest.mark.parametrize(
