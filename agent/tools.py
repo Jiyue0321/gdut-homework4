@@ -11,7 +11,7 @@ import json
 from typing import Any, Mapping, Protocol, Sequence
 
 from agent.config import LLMConfig
-from agent.mcp_client import MCPToolClient, _server_for
+from agent.mcp_client import MCPToolClient, ToolError, _server_for
 from mcp_server import toolkit
 
 
