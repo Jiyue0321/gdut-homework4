@@ -53,6 +53,9 @@ HISTORY_COLUMNS = (
     "id", "created_at", "updated_at", "role", "industry",
     "phase", "total_questions", "answered", "overall_score", "verdict",
 )
+ANSWER_COLUMNS = (
+    "turn_index", "agent", "question", "answer", "score", "is_followup",
+)
 
 
 class StoreError(RuntimeError):
@@ -96,7 +99,25 @@ class Store(Protocol):
     def save_interview(self, record: InterviewRecord) -> None: ...
     def save_answer(self, record: AnswerRecord) -> None: ...
     def history(self, limit: int = 20) -> list[dict[str, Any]]: ...
+    def find(self, interview_id: str) -> dict[str, Any] | None: ...
+    def answers(self, interview_id: str) -> list[dict[str, Any]]: ...
     def close(self) -> None: ...
+
+
+def summary(record: InterviewRecord) -> dict[str, Any]:
+    """历史列表与详情共用的摘要结构，避免两处字段漂移。"""
+    return {
+        "id": record.id,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "role": record.role,
+        "industry": record.industry,
+        "phase": record.phase,
+        "total_questions": record.total_questions,
+        "answered": record.answered,
+        "overall_score": record.overall_score,
+        "verdict": record.verdict,
+    }
 
 
 class NullStore:
@@ -111,6 +132,12 @@ class NullStore:
         return None
 
     def history(self, limit: int = 20) -> list[dict[str, Any]]:
+        return []
+
+    def find(self, interview_id: str) -> dict[str, Any] | None:
+        return None
+
+    def answers(self, interview_id: str) -> list[dict[str, Any]]:
         return []
 
     def close(self) -> None:
@@ -152,20 +179,24 @@ class MemoryStore:
             ordered = sorted(
                 self._interviews.values(), key=lambda item: item.updated_at, reverse=True
             )
+        return [summary(item) for item in ordered[:limit]]
+
+    def find(self, interview_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._interviews.get(interview_id)
+        return summary(record) if record is not None else None
+
+    def answers(self, interview_id: str) -> list[dict[str, Any]]:
         return [
             {
-                "id": item.id,
-                "created_at": item.created_at,
-                "updated_at": item.updated_at,
-                "role": item.role,
-                "industry": item.industry,
-                "phase": item.phase,
-                "total_questions": item.total_questions,
-                "answered": item.answered,
-                "overall_score": item.overall_score,
-                "verdict": item.verdict,
+                "index": record.index,
+                "agent": record.agent,
+                "question": record.question,
+                "answer": record.answer,
+                "score": record.score,
+                "is_followup": record.is_followup,
             }
-            for item in ordered[:limit]
+            for record in self.records(interview_id)
         ]
 
     def close(self) -> None:
@@ -331,6 +362,38 @@ class TursoStore:
             {name: decode(cell) for name, cell in zip(HISTORY_COLUMNS, row, strict=False)}
             for row in rows
         ]
+
+    def find(self, interview_id: str) -> dict[str, Any] | None:
+        self.ensure()
+        sql = (
+            f"select {', '.join(HISTORY_COLUMNS)} from interviews "
+            "where id = ? limit 1"
+        )
+        [result] = self.execute([statement(sql, (interview_id,))])
+        rows = result.get("rows") or []
+        if not rows:
+            return None
+        return {
+            name: decode(cell)
+            for name, cell in zip(HISTORY_COLUMNS, rows[0], strict=False)
+        }
+
+    def answers(self, interview_id: str) -> list[dict[str, Any]]:
+        self.ensure()
+        sql = (
+            f"select {', '.join(ANSWER_COLUMNS)} from answers "
+            "where interview_id = ? order by turn_index asc"
+        )
+        [result] = self.execute([statement(sql, (interview_id,))])
+        rows = result.get("rows") or []
+        items = [
+            {name: decode(cell) for name, cell in zip(ANSWER_COLUMNS, row, strict=False)}
+            for row in rows
+        ]
+        for item in items:
+            item["index"] = item.pop("turn_index")
+            item["is_followup"] = bool(item["is_followup"])
+        return items
 
     def close(self) -> None:
         return None

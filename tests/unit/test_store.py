@@ -92,11 +92,36 @@ def test_memory_store_keeps_answers_per_interview():
     assert len(store.records("b")) == 1
 
 
+def test_memory_store_finds_interview_and_answers():
+    store = MemoryStore()
+    store.save_interview(InterviewRecord(id="a", role="后端开发", industry="互联网后端"))
+    store.save_answer(AnswerRecord(
+        interview_id="a", index=1, question="第二题", answer="回答二", score=4, is_followup=True,
+    ))
+    store.save_answer(AnswerRecord(
+        interview_id="a", index=0, question="第一题", answer="回答一", score=3,
+    ))
+
+    item = store.find("a")
+    assert item is not None
+    assert item["role"] == "后端开发"
+    assert item["industry"] == "互联网后端"
+    assert store.find("missing") is None
+
+    answers = store.answers("a")
+    assert [answer["index"] for answer in answers] == [0, 1]
+    assert answers[0]["question"] == "第一题"
+    assert answers[1]["is_followup"] is True
+    assert store.answers("missing") == []
+
+
 def test_null_store_is_a_no_op():
     store = NullStore()
     store.save_interview(InterviewRecord(id="a"))
     store.save_answer(AnswerRecord(interview_id="a", index=0))
     assert store.history() == []
+    assert store.find("a") is None
+    assert store.answers("a") == []
     assert store.name == "none"
     assert store.close() is None
 
@@ -190,6 +215,66 @@ def test_turso_history_reads_rows(monkeypatch):
     assert item["id"] == "a"
     assert item["answered"] == 5
     assert item["overall_score"] == 4.2
+
+
+def test_turso_find_reads_single_interview(monkeypatch):
+    payloads: list[dict] = []
+    row = [
+        {"type": "text", "value": "a"},
+        {"type": "text", "value": "t0"},
+        {"type": "text", "value": "t1"},
+        {"type": "text", "value": "后端"},
+        {"type": "text", "value": "互联网后端"},
+        {"type": "text", "value": "report"},
+        {"type": "integer", "value": "6"},
+        {"type": "integer", "value": "5"},
+        {"type": "real", "value": "4.2"},
+        {"type": "text", "value": "达标"},
+    ]
+
+    def fake_post(_url, data=None, **_kwargs):
+        payloads.append(json.loads(data))
+        return FakeResponse(body=ok_result([row]))
+
+    monkeypatch.setattr("requests.post", fake_post)
+    item = TursoStore("https://db.turso.io", "tok").find("a")
+    assert item is not None
+    assert item["id"] == "a"
+    assert item["overall_score"] == 4.2
+    stmt = payloads[-1]["requests"][0]["stmt"]
+    assert "where id = ?" in stmt["sql"]
+    assert stmt["args"] == [{"type": "text", "value": "a"}]
+
+
+def test_turso_find_returns_none_when_missing(monkeypatch):
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=ok_result()))
+    assert TursoStore("https://db.turso.io", "tok").find("missing") is None
+
+
+def test_turso_answers_reads_rows_in_order(monkeypatch):
+    payloads: list[dict] = []
+    row = [
+        {"type": "integer", "value": "0"},
+        {"type": "text", "value": "tech"},
+        {"type": "text", "value": "问题"},
+        {"type": "text", "value": "回答"},
+        {"type": "integer", "value": "4"},
+        {"type": "integer", "value": "1"},
+    ]
+
+    def fake_post(_url, data=None, **_kwargs):
+        payloads.append(json.loads(data))
+        return FakeResponse(body=ok_result([row]))
+
+    monkeypatch.setattr("requests.post", fake_post)
+    [answer] = TursoStore("https://db.turso.io", "tok").answers("a")
+    assert answer["index"] == 0
+    assert answer["agent"] == "tech"
+    assert answer["score"] == 4
+    assert answer["is_followup"] is True
+    stmt = payloads[-1]["requests"][0]["stmt"]
+    assert "from answers where interview_id = ?" in stmt["sql"]
+    assert "order by turn_index asc" in stmt["sql"]
 
 
 def test_build_store_degrades_without_configuration():

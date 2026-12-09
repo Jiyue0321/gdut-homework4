@@ -194,6 +194,47 @@ def test_history_lists_started_interview(api_client, fake_llm, resume_text, jd_t
     assert item["answered"] == 0
 
 
+def test_history_detail_returns_summary_and_answers(
+    api_client, fake_llm, resume_text, jd_text
+):
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    state = api_client.put(
+        url, json={"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+    ).json()
+    answered = api_client.post(
+        f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+    )
+    assert answered.status_code == 200
+
+    body = api_client.get(f"/api/history/{interview_id}").json()
+    assert body["storage"] == "memory"
+    assert body["item"]["id"] == interview_id
+    assert body["item"]["industry"] == "互联网后端"
+    assert body["item"]["answered"] == 1
+    [answer] = body["answers"]
+    assert answer["index"] == 0
+    assert answer["question"]
+    assert answer["answer"] == ANSWER
+    assert isinstance(answer["is_followup"], bool)
+
+
+def test_history_detail_returns_404_for_unknown_id(api_client):
+    response = api_client.get(f"/api/history/{uuid4()}")
+    assert response.status_code == 404
+    assert "未找到" in response.json()["detail"]
+
+
+def test_history_detail_maps_store_failure_to_503(api_client, local_store, monkeypatch):
+    def broken(_interview_id):
+        raise interview_api.StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "find", broken)
+    response = api_client.get(f"/api/history/{uuid4()}")
+    assert response.status_code == 503
+    assert "暂时不可用" in response.json()["detail"]
+
+
 def test_start_rejects_industry_outside_question_bank(api_client, resume_text, jd_text):
     response = api_client.put(
         f"/api/interviews/{uuid4()}",

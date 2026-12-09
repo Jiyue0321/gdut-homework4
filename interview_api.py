@@ -32,7 +32,7 @@ from agent.llm import (
 from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
 from agent.persistence import persist_session
 from agent.state import AGENT_LABELS, Phase
-from agent.store import Store, build_store, now as store_now
+from agent.store import Store, StoreError, build_store, now as store_now
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
 from agent.tools import ToolProvider, open_tools
 from agent.voice import build_asr
@@ -264,6 +264,17 @@ def create_app(
     @application.get("/api/history")
     def history(limit: Annotated[int, Query(ge=1, le=50)] = 20):
         return {"items": repo.history(limit), "storage": repo.name}
+
+    @application.get("/api/history/{interview_id}")
+    def history_detail(interview_id: UUID4):
+        try:
+            item = repo.find(str(interview_id))
+            answers = repo.answers(str(interview_id)) if item is not None else []
+        except StoreError as exc:
+            raise HTTPException(503, "历史记录暂时不可用，请检查存储配置后重试。") from exc
+        if item is None:
+            raise HTTPException(404, "未找到该面试记录。")
+        return {"item": item, "answers": answers, "storage": repo.name}
 
     @application.post("/api/asr")
     async def transcribe(request: Request):
