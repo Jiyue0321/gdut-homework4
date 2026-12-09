@@ -1,5 +1,6 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { api } from './api.js'
 import { download } from './files.js'
 
 const props = defineProps({
@@ -86,6 +87,40 @@ const interviewSettings = computed(() => {
 function exportQuestions() {
   download('面面俱到-题库.json', JSON.stringify(filtered.value, null, 2), 'application/json;charset=utf-8')
 }
+
+const history = ref([])
+const historyStorage = ref('')
+const historyBusy = ref(false)
+const historyError = ref('')
+
+async function loadHistory() {
+  if (historyBusy.value) return
+  historyBusy.value = true
+  historyError.value = ''
+  try {
+    const body = await api.history(8)
+    history.value = body.items ?? []
+    historyStorage.value = body.storage ?? ''
+  } catch (failure) {
+    historyError.value = failure.message
+  } finally {
+    historyBusy.value = false
+  }
+}
+
+function formatTime(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+onMounted(loadHistory)
+watch(activeTab, tab => {
+  if (tab === 'a1') loadHistory()
+})
+watch(() => props.session?.revision, () => {
+  if (activeTab.value === 'a1') loadHistory()
+})
 </script>
 
 <template>
@@ -138,6 +173,40 @@ function exportQuestions() {
                 </table>
               </div>
             </template>
+          </section>
+          <section class="card section-gap">
+            <div class="row">
+              <h2>最近面试记录</h2>
+              <span class="spacer"></span>
+              <button class="btn line sm" :disabled="historyBusy" @click="loadHistory">
+                {{ historyBusy ? '读取中…' : '刷新历史' }}
+              </button>
+            </div>
+            <p v-if="historyError" class="hint">{{ historyError }}</p>
+            <p v-else-if="!history.length" class="hint">
+              {{ historyStorage === 'none'
+                ? '当前未配置持久化存储，历史记录不会保存。'
+                : '完成或开始一场面试后，这里会显示最近记录。' }}
+            </p>
+            <div v-else class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>开始时间</th><th>岗位</th><th>行业</th><th>进度</th><th>总分</th><th>结论</th><th>状态</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in history" :key="item.id">
+                    <td class="nowrap">{{ formatTime(item.created_at) }}</td>
+                    <td>{{ item.role || '未填写' }}</td>
+                    <td>{{ item.industry || '通用' }}</td>
+                    <td>{{ item.answered }} / {{ item.total_questions }}</td>
+                    <td>{{ item.overall_score != null ? item.overall_score + ' / 5' : '—' }}</td>
+                    <td>{{ item.verdict || '—' }}</td>
+                    <td>{{ phases[item.phase] || item.phase }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="hint">数据来自 Python 服务的持久化存储；在 Streamlit 或 Vercel 端的面试都会写进同一份历史。</p>
           </section>
         </template>
 
