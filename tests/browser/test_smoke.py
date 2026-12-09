@@ -123,6 +123,13 @@ def test_three_views_and_full_interview(app_server, chromium):
     assert started.value.ok, started.value.text()
     expect(page.locator(".qcard .question")).to_be_visible(timeout=30_000)
 
+    # 2.1 后台的“最近面试记录”应立即出现这场面试（内存存储）。
+    nav.get_by_role("link", name="后台管理").click()
+    expect(page.get_by_role("heading", name="最近面试记录")).to_be_visible()
+    expect(page.get_by_text("0 / 6")).to_be_visible()
+    nav.get_by_role("link", name="前台应用").click()
+    expect(page.locator(".qcard .question")).to_be_visible(timeout=30_000)
+
     # 3. 逐题作答，直到复盘报告出现（默认 6 道主问题）。
     for _ in range(12):
         if page.get_by_text("加权总分 / 5").is_visible():
