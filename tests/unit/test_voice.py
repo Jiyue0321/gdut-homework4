@@ -16,7 +16,7 @@ from agent.asr_xfyun import (
     split_frames,
 )
 from agent.config import VoiceConfig
-from agent.voice import NoopASR, build_asr, describe
+from agent.voice import NoopASR, NoopTTS, build_asr, describe
 
 APP = "app-id"
 KEY = "key-value"
@@ -162,3 +162,26 @@ def test_non_chinese_language_omits_accent():
 def test_build_asr_passes_optional_proxy():
     asr = build_asr(VoiceConfig(True, APP, KEY, SECRET, "zh_cn", "http://127.0.0.1:7897"))
     assert asr.proxy == "http://127.0.0.1:7897"
+
+
+def test_noop_voice_adapters_raise_clear_errors():
+    with pytest.raises(NotImplementedError, match="文字输入"):
+        NoopASR().transcribe(b"")
+    with pytest.raises(NotImplementedError, match="文字输出"):
+        NoopTTS().synthesize("你好")
+
+
+def test_transcribe_maps_timeout_and_connection_errors(monkeypatch):
+    def timeout(*_args, **_kwargs):
+        raise TimeoutError("握手超时")
+
+    monkeypatch.setattr("websockets.sync.client.connect", timeout)
+    with pytest.raises(ASRError, match="响应超时"):
+        XfyunASR(APP, KEY, SECRET).transcribe(b"\x00\x00" * 10)
+
+    def offline(*_args, **_kwargs):
+        raise OSError("dns 失败")
+
+    monkeypatch.setattr("websockets.sync.client.connect", offline)
+    with pytest.raises(ASRError, match="连接讯飞语音服务失败"):
+        XfyunASR(APP, KEY, SECRET).transcribe(b"\x00\x00" * 10)
