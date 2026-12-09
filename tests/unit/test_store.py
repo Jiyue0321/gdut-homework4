@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from agent.config import StoreConfig
@@ -187,3 +189,50 @@ def test_turso_history_reads_rows(monkeypatch):
 def test_build_store_degrades_without_configuration():
     assert isinstance(build_store(StoreConfig()), NullStore)
     assert isinstance(build_store(StoreConfig("https://db.turso.io", "tok")), TursoStore)
+
+
+def test_turso_save_answer_uses_upsert_and_encodes_bool(monkeypatch):
+    captured: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        captured.append(json.loads(data))
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.save_answer(
+        AnswerRecord(
+            interview_id="a", index=1, agent="tech", question="q",
+            answer="a", score=4, is_followup=True,
+        )
+    )
+    # 第一次是建表，第二次才是答案 upsert。
+    assert len(captured) == 2
+    stmt = captured[-1]["requests"][0]["stmt"]
+    assert "insert into answers" in stmt["sql"]
+    assert {"type": "integer", "value": "1"} in stmt["args"]
+    assert {"type": "text", "value": "tech"} in stmt["args"]
+
+
+def test_turso_rejects_unparseable_response(monkeypatch):
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=None, status_code=200))
+    with pytest.raises(StoreError, match="无法解析"):
+        TursoStore("https://db.turso.io", "tok").execute([statement("select 1")])
+
+
+def test_turso_close_is_a_no_op(monkeypatch):
+    assert TursoStore("https://db.turso.io", "tok").close() is None
+
+
+def test_turso_ensure_is_idempotent(monkeypatch):
+    calls = []
+
+    def fake_post(*_a, **_k):
+        calls.append(1)
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.ensure()
+    store.ensure()
+    assert len(calls) == 1
