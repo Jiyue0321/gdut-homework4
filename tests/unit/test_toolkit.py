@@ -2,7 +2,7 @@
 
 import pytest
 
-from mcp_server import toolkit
+from mcp_server import sandbox, toolkit
 from mcp_server.sandbox import SandboxError, resolve_safe
 
 GOOD_RESUME = """
@@ -201,3 +201,19 @@ def test_export_report_pdf_rejects_markdown_name(tmp_path, monkeypatch):
 def test_sandbox_rejects_parent_traversal():
     with pytest.raises(SandboxError):
         resolve_safe("../../etc/passwd")
+
+
+def test_sandbox_none_resolves_to_workspace():
+    assert resolve_safe(None) == sandbox.WORKSPACE
+
+
+def test_sandbox_rejects_absolute_path_outside_workspace():
+    outside = sandbox.WORKSPACE.parent / "outside.txt"
+    with pytest.raises(SandboxError):
+        resolve_safe(str(outside))
+
+
+def test_sandbox_display_path_marks_inside_and_outside():
+    assert sandbox.display_path(sandbox.WORKSPACE / "nested" / "report.md") == "nested/report.md"
+    outside = sandbox.WORKSPACE.parent / "outside.txt"
+    assert sandbox.display_path(outside) == str(outside)
