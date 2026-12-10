@@ -327,10 +327,10 @@ def test_start_maps_idle_session_to_public_error(monkeypatch, api_client, resume
 def test_persistence_failure_does_not_break_interview(
     api_client, local_store, monkeypatch, resume_text, jd_text
 ):
-    def broken(_record):
+    def broken(_interview, _answers, _state):
         raise RuntimeError("数据库挂了")
 
-    monkeypatch.setattr(local_store, "save_interview", broken)
+    monkeypatch.setattr(local_store, "save_bundle", broken)
     started = api_client.put(
         f"/api/interviews/{uuid4()}", json={"resume": resume_text, "jd": jd_text}
     )

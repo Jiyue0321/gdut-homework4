@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from agent.config import StoreConfig
+from agent.persistence import persist_session
 from agent.store import (
     AnswerRecord,
     InterviewRecord,
@@ -445,3 +447,105 @@ def test_turso_load_state_raises_on_corrupt_json(monkeypatch):
     )
     with pytest.raises(StoreError):
         TursoStore("https://db.turso.io", "tok").load_state("a")
+
+
+def _fake_session(turns: int) -> SimpleNamespace:
+    """persist_session 只需要这些字段，用轻量对象即可。"""
+    records = [
+        SimpleNamespace(agent="tech", question=f"q{index}", answer=f"a{index}",
+                        score=SimpleNamespace(overall=index), is_followup=False)
+        for index in range(turns)
+    ]
+    return SimpleNamespace(
+        report_data={"overall_score": 4, "verdict": "ok"},
+        turns=records,
+        role_title="后端开发",
+        industry="互联网后端",
+        phase=SimpleNamespace(value="interview"),
+        plan=SimpleNamespace(slots=list(range(6))),
+        resume_text="简历",
+        jd_text="JD",
+        to_state=lambda: {"phase": "interview"},
+    )
+
+
+class RecordingStore:
+    name = "recording"
+
+    def __init__(self) -> None:
+        self.bundles: list[tuple] = []
+
+    def save_bundle(self, interview, answers, state) -> None:
+        self.bundles.append((interview, answers, state))
+
+
+def test_persist_session_only_writes_new_turns():
+    store = RecordingStore()
+    session = _fake_session(3)
+
+    written = persist_session(
+        store, "a", session, created_at="t0", revision=3, persisted_turns=1
+    )
+    assert written == 3
+    [_interview, answers, state] = store.bundles[0]
+    assert [record.index for record in answers] == [1, 2]
+    assert state["revision"] == 3
+
+    # 没有新轮次时只刷新摘要与状态，不再重写答案。
+    written = persist_session(
+        store, "a", session, created_at="t0", revision=3, persisted_turns=3
+    )
+    assert written == 3
+    assert store.bundles[1][1] == []
+
+
+def test_persist_session_keeps_progress_when_write_fails():
+    class BrokenStore:
+        name = "broken"
+
+        def save_bundle(self, interview, answers, state) -> None:
+            raise StoreError("写入失败")
+
+    written = persist_session(
+        BrokenStore(), "a", _fake_session(3), created_at="t0", persisted_turns=1
+    )
+    # 失败时不推进轮次计数，下次会重写这批答案。
+    assert written == 1
+
+
+def test_memory_store_save_bundle_is_consistent():
+    store = MemoryStore()
+    store.save_bundle(
+        InterviewRecord(id="a", role="后端开发", created_at="t0"),
+        [AnswerRecord(interview_id="a", index=0, answer="一"),
+         AnswerRecord(interview_id="a", index=1, answer="二")],
+        {"revision": 2},
+    )
+    assert store.find("a")["role"] == "后端开发"
+    assert [item["index"] for item in store.answers("a")] == [0, 1]
+    assert store.load_state("a") == {"revision": 2}
+
+
+def test_turso_save_bundle_uses_single_pipeline(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        calls.append(json.loads(data))
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.save_bundle(
+        InterviewRecord(id="a", created_at="t0"),
+        [AnswerRecord(interview_id="a", index=0, answer="一"),
+         AnswerRecord(interview_id="a", index=1, answer="二")],
+        {"revision": 2},
+    )
+    # 一次建表 + 一次批量写入，答案条数不影响 HTTP 请求数。
+    assert len(calls) == 2
+    statements = [item["stmt"] for item in calls[-1]["requests"] if "stmt" in item]
+    assert statements[0]["sql"].strip().lower() == "begin"
+    assert "insert into interviews" in statements[1]["sql"]
+    assert [s["sql"].count("insert into answers") for s in statements] == [0, 0, 1, 1, 0, 0]
+    assert "insert into session_states" in statements[-2]["sql"]
+    assert statements[-1]["sql"].strip().lower() == "commit"

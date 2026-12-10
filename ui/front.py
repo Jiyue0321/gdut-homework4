@@ -35,7 +35,10 @@ def _persist(session) -> None:
     created_at = st.session_state.get("interview_created_at")
     if not created_at:
         created_at = st.session_state.interview_created_at = store_now()
-    persist_session(repo, interview_id, session, created_at=created_at)
+    persisted = st.session_state.get("interview_persisted_turns", 0)
+    st.session_state.interview_persisted_turns = persist_session(
+        repo, interview_id, session, created_at=created_at, persisted_turns=persisted
+    )
 
 
 def _get_context():
@@ -136,6 +139,7 @@ def render() -> None:
             st.session_state.pop("orchestrator", None)
             st.session_state.pop("interview_id", None)
             st.session_state.pop("interview_created_at", None)
+            st.session_state.pop("interview_persisted_turns", None)
             st.rerun()
         return
 

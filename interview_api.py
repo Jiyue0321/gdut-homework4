@@ -79,6 +79,7 @@ class Entry:
     client: LLMClient | None = None
     tools: ToolProvider | None = None
     revision: int = 0
+    persisted_turns: int = 0
 
     def close(self) -> None:
         if self.orchestrator is not None:
@@ -200,9 +201,10 @@ def snapshot(entry: Entry) -> dict:
 
 def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
     """把当前会话写入持久化层。失败只记日志，绝不打断面试主流程。"""
-    persist_session(
+    entry.persisted_turns = persist_session(
         repo, str(interview_id), entry.session,
         created_at=entry.created_at, revision=entry.revision,
+        persisted_turns=entry.persisted_turns,
     )
 
 
@@ -236,6 +238,7 @@ def restore_entry(repo: Store, interview_id: UUID) -> Entry | None:
             client=client,
             tools=tools,
             revision=int(state.get("revision") or 0),
+            persisted_turns=len(session.turns),
         )
     except Exception:  # noqa: BLE001 - 恢复失败按「会话不存在」处理
         logger.warning("恢复会话失败：%s", interview_id, exc_info=True)

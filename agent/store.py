@@ -105,6 +105,12 @@ class Store(Protocol):
 
     def save_interview(self, record: InterviewRecord) -> None: ...
     def save_answer(self, record: AnswerRecord) -> None: ...
+    def save_bundle(
+        self,
+        interview: InterviewRecord,
+        answers: list[AnswerRecord],
+        state: dict[str, Any],
+    ) -> None: ...
     def history(
         self,
         limit: int = 20,
@@ -164,6 +170,14 @@ class NullStore:
     def save_answer(self, record: AnswerRecord) -> None:
         return None
 
+    def save_bundle(
+        self,
+        interview: InterviewRecord,
+        answers: list[AnswerRecord],
+        state: dict[str, Any],
+    ) -> None:
+        return None
+
     def history(
         self,
         limit: int = 20,
@@ -219,6 +233,24 @@ class MemoryStore:
     def save_answer(self, record: AnswerRecord) -> None:
         with self._lock:
             self._answers[(record.interview_id, record.index)] = record
+
+    def save_bundle(
+        self,
+        interview: InterviewRecord,
+        answers: list[AnswerRecord],
+        state: dict[str, Any],
+    ) -> None:
+        """一次性写入摘要、本轮答案与会话状态；内存实现天然原子。"""
+        with self._lock:
+            previous = self._interviews.get(interview.id)
+            if previous is not None:
+                interview = InterviewRecord(
+                    **{**interview.__dict__, "created_at": previous.created_at}
+                )
+            self._interviews[interview.id] = interview
+            for record in answers:
+                self._answers[(record.interview_id, record.index)] = record
+            self._states[interview.id] = json.loads(json.dumps(state, ensure_ascii=False))
 
     def records(self, interview_id: str) -> list[AnswerRecord]:
         with self._lock:
@@ -359,6 +391,30 @@ on conflict(interview_id) do update set
 """
 
 
+def interview_statement(record: InterviewRecord) -> dict[str, Any]:
+    return statement(INTERVIEW_UPSERT, (
+        record.id, record.created_at, record.updated_at, record.role,
+        record.industry, record.phase, record.total_questions,
+        record.answered, record.overall_score, record.verdict,
+        record.resume_chars, record.jd_chars,
+    ))
+
+
+def answer_statement(record: AnswerRecord) -> dict[str, Any]:
+    return statement(ANSWER_UPSERT, (
+        record.interview_id, record.index, record.agent,
+        record.question, record.answer, record.score, record.is_followup,
+    ))
+
+
+def state_statement(interview_id: str, state: dict[str, Any]) -> dict[str, Any]:
+    return statement(STATE_UPSERT, (
+        interview_id,
+        json.dumps(state, ensure_ascii=False),
+        now(),
+    ))
+
+
 @dataclass
 class TursoStore:
     """通过 HTTP pipeline 访问 Turso；首次写入时自动建表。"""
@@ -425,23 +481,28 @@ class TursoStore:
 
     def save_interview(self, record: InterviewRecord) -> None:
         self.ensure()
-        self.execute([
-            statement(INTERVIEW_UPSERT, (
-                record.id, record.created_at, record.updated_at, record.role,
-                record.industry, record.phase, record.total_questions,
-                record.answered, record.overall_score, record.verdict,
-                record.resume_chars, record.jd_chars,
-            )),
-        ])
+        self.execute([interview_statement(record)])
 
     def save_answer(self, record: AnswerRecord) -> None:
         self.ensure()
-        self.execute([
-            statement(ANSWER_UPSERT, (
-                record.interview_id, record.index, record.agent,
-                record.question, record.answer, record.score, record.is_followup,
-            )),
-        ])
+        self.execute([answer_statement(record)])
+
+    def save_bundle(
+        self,
+        interview: InterviewRecord,
+        answers: list[AnswerRecord],
+        state: dict[str, Any],
+    ) -> None:
+        """摘要、本轮新增答案与会话状态合并进一个 pipeline，只发一次 HTTP 请求。
+
+        整批包在 ``begin`` / ``commit`` 里，失败时不会留下「摘要已更新、答案只写一半」。
+        """
+        self.ensure()
+        statements = [statement("begin"), interview_statement(interview)]
+        statements.extend(answer_statement(record) for record in answers)
+        statements.append(state_statement(interview.id, state))
+        statements.append(statement("commit"))
+        self.execute(statements)
 
     def history(
         self,
@@ -507,13 +568,7 @@ class TursoStore:
 
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
         self.ensure()
-        self.execute([
-            statement(STATE_UPSERT, (
-                interview_id,
-                json.dumps(state, ensure_ascii=False),
-                now(),
-            )),
-        ])
+        self.execute([state_statement(interview_id, state)])
 
     def load_state(self, interview_id: str) -> dict[str, Any] | None:
         self.ensure()
