@@ -343,6 +343,13 @@ def create_app(
             "storage": repo.name,
         }
 
+    @application.get("/api/stats")
+    def stats(days: Annotated[int, Query(ge=1, le=90)] = 7):
+        try:
+            return repo.stats(days)
+        except StoreError as exc:
+            raise HTTPException(503, "统计数据暂时不可用，请检查存储配置后重试。") from exc
+
     @application.get("/api/history/{interview_id}")
     def history_detail(interview_id: UUID4):
         try:

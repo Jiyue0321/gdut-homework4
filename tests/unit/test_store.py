@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -575,3 +576,75 @@ def test_build_store_warns_on_partial_configuration(caplog):
         store = build_store(StoreConfig("https://db.turso.io", ""))
     assert isinstance(store, NullStore)
     assert "配置不完整" in caplog.text
+
+
+def test_memory_store_stats_aggregates():
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    store = MemoryStore()
+    store.save_interview(InterviewRecord(
+        id="a", phase="done", overall_score=4.0,
+        created_at=f"{today.isoformat()}T01:00:00+00:00",
+    ))
+    store.save_interview(InterviewRecord(
+        id="b", phase="report", overall_score=3.0,
+        created_at=f"{today.isoformat()}T02:00:00+00:00",
+    ))
+    store.save_interview(InterviewRecord(
+        id="c", phase="interview",
+        created_at=f"{yesterday.isoformat()}T02:00:00+00:00",
+    ))
+
+    stats = store.stats(7)
+    assert stats["total"] == 3
+    assert stats["completed"] == 2
+    assert stats["completion_rate"] == round(2 / 3, 4)
+    assert stats["average_score"] == 3.5
+    assert stats["by_phase"] == {"done": 1, "report": 1, "interview": 1}
+    assert len(stats["by_day"]) == 7
+    assert stats["by_day"][-1] == {"date": today.isoformat(), "count": 2}
+    assert stats["by_day"][-2] == {"date": yesterday.isoformat(), "count": 1}
+
+
+def test_null_store_stats_is_empty():
+    stats = NullStore().stats()
+    assert stats["total"] == 0
+    assert stats["completed"] == 0
+    assert stats["completion_rate"] == 0.0
+    assert stats["average_score"] is None
+    assert len(stats["by_day"]) == 7
+
+
+def test_turso_stats_uses_single_pipeline(monkeypatch):
+    def cell(kind, value):
+        return {"type": kind, "value": value}
+
+    body = {"results": [
+        {"type": "ok", "response": {"type": "execute", "result": {"rows": [[
+            cell("integer", "3"), cell("real", "3.5"),
+        ]]}}},
+        {"type": "ok", "response": {"type": "execute", "result": {"rows": [
+            [cell("text", "done"), cell("integer", "2")],
+            [cell("text", "interview"), cell("integer", "1")],
+        ]}}},
+        {"type": "ok", "response": {"type": "execute", "result": {"rows": [
+            [cell("text", "2026-12-10"), cell("integer", "2")],
+        ]}}},
+        {"type": "ok", "response": {"type": "close"}},
+    ]}
+    calls: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        calls.append(json.loads(data))
+        return FakeResponse(body=body)
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    stats = store.stats(7)
+    # 建表一次 + 聚合一次；三个聚合语句在同一个 pipeline 里。
+    assert len(calls) == 2
+    assert len(calls[-1]["requests"]) == 4  # 3 条聚合 + close
+    assert stats["total"] == 3
+    assert stats["completed"] == 2
+    assert stats["average_score"] == 3.5
+    assert stats["by_phase"] == {"done": 2, "interview": 1}

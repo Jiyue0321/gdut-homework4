@@ -537,3 +537,28 @@ def test_write_failure_surfaces_storage_warning(
     assert again.status_code == 200
     assert again.json()["storage_warning"]
     assert again.json()["phase"] == "interview"
+
+
+def test_stats_endpoint_aggregates_history(api_client, local_store):
+    local_store.save_interview(InterviewRecord(id="a", phase="done", overall_score=4.0))
+    local_store.save_interview(InterviewRecord(id="b", phase="report", overall_score=3.0))
+    local_store.save_interview(InterviewRecord(id="c", phase="interview"))
+
+    body = api_client.get("/api/stats?days=7").json()
+    assert body["total"] == 3
+    assert body["completed"] == 2
+    assert body["completion_rate"] == round(2 / 3, 4)
+    assert body["average_score"] == 3.5
+    assert body["by_phase"] == {"done": 1, "report": 1, "interview": 1}
+    assert body["window_days"] == 7
+    assert len(body["by_day"]) == 7
+
+
+def test_stats_maps_store_failure_to_503(api_client, local_store, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "stats", broken)
+    response = api_client.get("/api/stats")
+    assert response.status_code == 503
+    assert "暂时不可用" in response.json()["detail"]

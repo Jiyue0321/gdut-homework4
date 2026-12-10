@@ -13,7 +13,7 @@ import base64
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any, Iterable, Protocol
 
@@ -66,6 +66,7 @@ HISTORY_COLUMNS = (
 ANSWER_COLUMNS = (
     "turn_index", "agent", "question", "answer", "score", "is_followup",
 )
+COMPLETED_PHASES = ("report", "done")
 
 
 class StoreError(RuntimeError):
@@ -123,6 +124,7 @@ class Store(Protocol):
         phase: str | None = None,
     ) -> list[dict[str, Any]]: ...
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int: ...
+    def stats(self, days: int = 7) -> dict[str, Any]: ...
     def find(self, interview_id: str) -> dict[str, Any] | None: ...
     def answers(self, interview_id: str) -> list[dict[str, Any]]: ...
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None: ...
@@ -162,6 +164,39 @@ def summary(record: InterviewRecord) -> dict[str, Any]:
     }
 
 
+def day_window(days: int) -> list[str]:
+    """返回从最早到今天的连续日期（UTC），用于补齐趋势里的空白天。"""
+    today = datetime.now(timezone.utc).date()
+    return [
+        (today - timedelta(days=offset)).isoformat()
+        for offset in range(days - 1, -1, -1)
+    ]
+
+
+def stats_payload(
+    total: int,
+    scores: Iterable[float],
+    phases: dict[str, int],
+    daily: dict[str, int],
+    days: int,
+) -> dict[str, Any]:
+    """把各存储层的原始计数整理成 /api/stats 的统一响应。"""
+    scores = list(scores)
+    completed = sum(phases.get(phase, 0) for phase in COMPLETED_PHASES)
+    return {
+        "total": total,
+        "completed": completed,
+        "completion_rate": round(completed / total, 4) if total else 0.0,
+        "average_score": round(sum(scores) / len(scores), 2) if scores else None,
+        "by_phase": dict(phases),
+        "by_day": [
+            {"date": day, "count": daily.get(day, 0)}
+            for day in day_window(days)
+        ],
+        "window_days": days,
+    }
+
+
 class NullStore:
     """未配置 Turso 时的默认实现：只保证接口可用。"""
 
@@ -193,6 +228,9 @@ class NullStore:
 
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
         return 0
+
+    def stats(self, days: int = 7) -> dict[str, Any]:
+        return stats_payload(0, [], {}, {}, days)
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
         return None
@@ -277,6 +315,20 @@ class MemoryStore:
 
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
         return len(self._matching(industry, phase))
+
+    def stats(self, days: int = 7) -> dict[str, Any]:
+        with self._lock:
+            records = list(self._interviews.values())
+        phases: dict[str, int] = {}
+        daily: dict[str, int] = {}
+        scores: list[float] = []
+        for record in records:
+            phases[record.phase] = phases.get(record.phase, 0) + 1
+            day = record.created_at[:10]
+            daily[day] = daily.get(day, 0) + 1
+            if record.overall_score is not None:
+                scores.append(record.overall_score)
+        return stats_payload(len(records), scores, phases, daily, days)
 
     def _matching(
         self, industry: str | None, phase: str | None
@@ -537,6 +589,32 @@ class TursoStore:
         ])
         rows = result.get("rows") or []
         return int(decode(rows[0][0]) or 0) if rows else 0
+
+    def stats(self, days: int = 7) -> dict[str, Any]:
+        self.ensure()
+        start = day_window(days)[0]
+        totals, phases, daily = self.execute([
+            statement("select count(*), avg(overall_score) from interviews"),
+            statement("select phase, count(*) from interviews group by phase"),
+            statement(
+                "select substr(created_at, 1, 10) as day, count(*) from interviews "
+                "where substr(created_at, 1, 10) >= ? group by day",
+                (start,),
+            ),
+        ])
+        total_rows = totals.get("rows") or []
+        total = int(decode(total_rows[0][0]) or 0) if total_rows else 0
+        average = decode(total_rows[0][1]) if total_rows else None
+        phase_counts = {
+            str(decode(row[0]) or ""): int(decode(row[1]) or 0)
+            for row in phases.get("rows") or []
+        }
+        daily_counts = {
+            str(decode(row[0])): int(decode(row[1]) or 0)
+            for row in daily.get("rows") or []
+        }
+        scores = [average] if average is not None else []
+        return stats_payload(total, scores, phase_counts, daily_counts, days)
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
         self.ensure()
