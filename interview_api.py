@@ -134,6 +134,13 @@ class Interviews:
             entry = self.entries.pop(key)
         entry.close()
 
+    def discard(self, key: UUID) -> None:
+        """删除历史记录时顺带断开内存中的同 ID 会话（不存在则忽略）。"""
+        with self.lock:
+            entry = self.entries.pop(key, None)
+        if entry is not None:
+            entry.close()
+
     def close(self) -> None:
         with self.lock:
             for entry in self.entries.values():
@@ -360,6 +367,45 @@ def create_app(
         if item is None:
             raise HTTPException(404, "未找到该面试记录。")
         return {"item": item, "answers": answers, "storage": repo.name}
+
+    @application.get("/api/history/{interview_id}/report/{format}")
+    def history_report(interview_id: UUID4, format: Literal["md", "pdf"]):
+        """从持久化的会话状态导出报告，不依赖内存会话或大模型配置。"""
+        try:
+            item = repo.find(str(interview_id))
+            state = repo.load_state(str(interview_id)) if item is not None else None
+        except StoreError as exc:
+            raise HTTPException(503, "历史记录暂时不可用，请检查存储配置后重试。") from exc
+        if item is None:
+            raise HTTPException(404, "未找到该面试记录。")
+        report = ((state or {}).get("session") or {}).get("report_data") or {}
+        if not report:
+            raise HTTPException(409, "该记录没有可导出的复盘报告。")
+        try:
+            if format == "pdf":
+                content = toolkit.render_report_pdf_bytes(report)
+                media_type = "application/pdf"
+            else:
+                content = toolkit.render_report_md(report).encode("utf-8")
+                media_type = "text/markdown"
+        except Exception as exc:
+            raise HTTPException(502, "报告导出失败，请稍后重试。") from exc
+        filename = quote(f"面试复盘报告.{format}")
+        return Response(content, media_type=media_type, headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        })
+
+    @application.delete("/api/history/{interview_id}", status_code=204)
+    def delete_history(interview_id: UUID4):
+        try:
+            deleted = repo.delete(str(interview_id))
+        except StoreError as exc:
+            raise HTTPException(503, "历史记录暂时不可用，请检查存储配置后重试。") from exc
+        if not deleted:
+            raise HTTPException(404, "未找到该面试记录。")
+        # 若该会话仍在内存中，一并断开，避免删除后还能继续作答。
+        interviews.discard(interview_id)
+        return Response(status_code=204)
 
     @application.post("/api/asr")
     async def transcribe(request: Request):

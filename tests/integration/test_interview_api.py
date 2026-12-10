@@ -562,3 +562,55 @@ def test_stats_maps_store_failure_to_503(api_client, local_store, monkeypatch):
     response = api_client.get("/api/stats")
     assert response.status_code == 503
     assert "暂时不可用" in response.json()["detail"]
+
+
+def _finish_interview(api_client, resume_text, jd_text):
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    state = api_client.put(
+        url, json={"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+    ).json()
+    for _ in range(10):
+        if state["phase"] in {"report", "done"}:
+            break
+        state = api_client.post(
+            f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+        ).json()
+    assert state["phase"] == "done"
+    return interview_id, url
+
+
+def test_history_report_exports_without_memory_session(api_client, resume_text, jd_text):
+    interview_id, _url = _finish_interview(api_client, resume_text, jd_text)
+
+    report = api_client.get(f"/api/history/{interview_id}/report/md")
+    assert report.status_code == 200
+    assert "面试复盘报告" in report.text
+    assert "attachment" in report.headers["content-disposition"]
+
+    pdf = api_client.get(f"/api/history/{interview_id}/report/pdf")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.content.startswith(b"%PDF")
+
+
+def test_history_delete_removes_record_and_session(api_client, resume_text, jd_text):
+    interview_id, url = _finish_interview(api_client, resume_text, jd_text)
+
+    assert api_client.delete(f"/api/history/{interview_id}").status_code == 204
+    assert api_client.get(f"/api/history/{interview_id}").status_code == 404
+    assert api_client.get(url).status_code == 404
+    assert interview_id not in [item["id"] for item in api_client.get("/api/history").json()["items"]]
+    # 再删一次是 404，便于调用方区分「删过了」和「删成功」。
+    assert api_client.delete(f"/api/history/{interview_id}").status_code == 404
+
+
+def test_history_report_missing_returns_404(api_client):
+    assert api_client.get(f"/api/history/{uuid4()}/report/md").status_code == 404
+
+
+def test_history_report_without_report_data_returns_409(api_client, local_store):
+    interview_id = str(uuid4())
+    local_store.save_interview(InterviewRecord(id=interview_id, phase="interview"))
+    response = api_client.get(f"/api/history/{interview_id}/report/md")
+    assert response.status_code == 409

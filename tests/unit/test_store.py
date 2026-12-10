@@ -648,3 +648,50 @@ def test_turso_stats_uses_single_pipeline(monkeypatch):
     assert stats["completed"] == 2
     assert stats["average_score"] == 3.5
     assert stats["by_phase"] == {"done": 2, "interview": 1}
+
+
+def test_memory_store_delete_removes_all_parts():
+    store = MemoryStore()
+    store.save_bundle(
+        InterviewRecord(id="a"),
+        [AnswerRecord(interview_id="a", index=0, answer="一")],
+        {"revision": 1},
+    )
+    store.save_interview(InterviewRecord(id="b"))
+
+    assert store.delete("a") is True
+    assert store.find("a") is None
+    assert store.answers("a") == []
+    assert store.load_state("a") is None
+    assert store.find("b") is not None
+    assert store.delete("a") is False
+
+
+def test_null_store_delete_is_false():
+    assert NullStore().delete("a") is False
+
+
+def test_turso_delete_clears_related_tables(monkeypatch):
+    def ok(rows=None):
+        return {"type": "ok", "response": {"type": "execute", "result": {"rows": rows or []}}}
+
+    body = {"results": [
+        ok(), ok([[{"type": "integer", "value": "1"}]]),
+        ok(), ok(), ok(), ok(),
+        {"type": "ok", "response": {"type": "close"}},
+    ]}
+    calls: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        calls.append(json.loads(data))
+        return FakeResponse(body=body)
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    assert store.delete("a") is True
+    statements = [item["stmt"]["sql"] for item in calls[-1]["requests"] if "stmt" in item]
+    assert statements[0].strip().lower() == "begin"
+    assert "delete from answers" in statements[2]
+    assert "delete from session_states" in statements[3]
+    assert "delete from interviews" in statements[4]
+    assert statements[-1].strip().lower() == "commit"

@@ -127,6 +127,7 @@ class Store(Protocol):
     def stats(self, days: int = 7) -> dict[str, Any]: ...
     def find(self, interview_id: str) -> dict[str, Any] | None: ...
     def answers(self, interview_id: str) -> list[dict[str, Any]]: ...
+    def delete(self, interview_id: str) -> bool: ...
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None: ...
     def load_state(self, interview_id: str) -> dict[str, Any] | None: ...
     def delete_state(self, interview_id: str) -> None: ...
@@ -237,6 +238,9 @@ class NullStore:
 
     def answers(self, interview_id: str) -> list[dict[str, Any]]:
         return []
+
+    def delete(self, interview_id: str) -> bool:
+        return False
 
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
         return None
@@ -358,6 +362,16 @@ class MemoryStore:
             }
             for record in self.records(interview_id)
         ]
+
+    def delete(self, interview_id: str) -> bool:
+        with self._lock:
+            existed = self._interviews.pop(interview_id, None) is not None
+            for key in [
+                key for key in self._answers if key[0] == interview_id
+            ]:
+                self._answers.pop(key, None)
+            self._states.pop(interview_id, None)
+        return existed
 
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
         with self._lock:
@@ -647,6 +661,20 @@ class TursoStore:
             item["index"] = item.pop("turn_index")
             item["is_followup"] = bool(item["is_followup"])
         return items
+
+    def delete(self, interview_id: str) -> bool:
+        """一个 pipeline 内清空摘要、答案与会话状态；返回记录此前是否存在。"""
+        self.ensure()
+        results = self.execute([
+            statement("begin"),
+            statement("select count(*) from interviews where id = ?", (interview_id,)),
+            statement("delete from answers where interview_id = ?", (interview_id,)),
+            statement("delete from session_states where interview_id = ?", (interview_id,)),
+            statement("delete from interviews where id = ?", (interview_id,)),
+            statement("commit"),
+        ])
+        rows = results[1].get("rows") or []
+        return bool(int(decode(rows[0][0]) or 0)) if rows else False
 
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
         self.ensure()
