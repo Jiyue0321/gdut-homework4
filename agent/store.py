@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from threading import Lock
@@ -67,6 +68,10 @@ ANSWER_COLUMNS = (
     "turn_index", "agent", "question", "answer", "score", "is_followup",
 )
 COMPLETED_PHASES = ("report", "done")
+# 可安全重试的 HTTP 状态：限流与 Turso 侧的临时故障。
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+# Turso 在表还没建出来时返回的文案；只读查询据此按「没有数据」处理。
+MISSING_TABLE_HINT = "no such table"
 
 
 class StoreError(RuntimeError):
@@ -492,9 +497,13 @@ class TursoStore:
     url: str
     token: str
     timeout: float = 10.0
+    retries: int = 2
+    backoff: float = 0.2
     name: str = "turso"
     _ready: bool = field(default=False, init=False, repr=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
+    _session: Any = field(default=None, init=False, repr=False)
+    _session_lock: Lock = field(default_factory=Lock, init=False, repr=False)
 
     def endpoint(self) -> str:
         base = self.url.strip().rstrip("/")
@@ -504,25 +513,48 @@ class TursoStore:
             return base
         return base + "/v2/pipeline"
 
-    def execute(self, statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def session(self):
+        """复用同一个 ``requests.Session``，避免每次调用都重新握手 TLS。"""
+        with self._session_lock:
+            if self._session is None:
+                import requests
+
+                self._session = requests.Session()
+            return self._session
+
+    def execute(
+        self, statements: list[dict[str, Any]], *, retry: bool = True
+    ) -> list[dict[str, Any]]:
         import requests
 
         payload = {
             "requests": [{"type": "execute", "stmt": stmt} for stmt in statements]
             + [{"type": "close"}]
         }
-        try:
-            response = requests.post(
-                self.endpoint(),
-                data=json.dumps(payload),
-                headers={
-                    "Authorization": f"Bearer {self.token}",
-                    "Content-Type": "application/json",
-                },
-                timeout=self.timeout,
-            )
-        except requests.RequestException as exc:
-            raise StoreError("无法连接 Turso，请检查网络或实例是否休眠。") from exc
+        attempts = self.retries + 1 if retry else 1
+        response = None
+        for attempt in range(attempts):
+            if attempt:
+                time.sleep(self.backoff * attempt)
+            try:
+                response = self.session().post(
+                    self.endpoint(),
+                    data=json.dumps(payload),
+                    headers={
+                        "Authorization": f"Bearer {self.token}",
+                        "Content-Type": "application/json",
+                    },
+                    timeout=self.timeout,
+                )
+            except requests.RequestException as exc:
+                if attempt + 1 < attempts:
+                    continue
+                raise StoreError("无法连接 Turso，请检查网络或实例是否休眠。") from exc
+            if response.status_code in RETRY_STATUS and attempt + 1 < attempts:
+                continue
+            break
+        if response is None:  # 兜底：循环未产生响应也没有抛错
+            raise StoreError("无法连接 Turso，请检查网络或实例是否休眠。")
         if response.status_code >= 400:
             raise StoreError(f"Turso 返回 HTTP {response.status_code}。")
         try:
@@ -540,13 +572,26 @@ class TursoStore:
             if item.get("type") == "ok" and (item.get("response") or {}).get("type") == "execute"
         ]
 
+    def read(self, statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """只读查询：带有限重试，且不触发建表。
+
+        表还没建（空库）时按「没有数据」返回空列表，让只读账号/只读实例也能查看历史；
+        真正的网络或鉴权错误仍向上抛 ``StoreError``。
+        """
+        try:
+            return self.execute(statements, retry=True)
+        except StoreError as exc:
+            if MISSING_TABLE_HINT in str(exc).lower():
+                return []
+            raise
+
     def ensure(self) -> None:
         if self._ready:
             return
         with self._lock:
             if self._ready:
                 return
-            self.execute([statement(sql) for sql in SCHEMA])
+            self.execute([statement(sql) for sql in SCHEMA], retry=True)
             self._ready = True
 
     def save_interview(self, record: InterviewRecord) -> None:
@@ -582,32 +627,31 @@ class TursoStore:
         industry: str | None = None,
         phase: str | None = None,
     ) -> list[dict[str, Any]]:
-        self.ensure()
         where, args = where_clause(industry, phase)
         sql = (
             f"select {', '.join(HISTORY_COLUMNS)} from interviews{where} "
             "order by created_at desc, id desc limit ? offset ?"
         )
-        [result] = self.execute([statement(sql, (*args, limit, offset))])
-        rows = result.get("rows") or []
+        results = self.read([statement(sql, (*args, limit, offset))])
+        if not results:
+            return []
+        rows = results[0].get("rows") or []
         return [
             {name: decode(cell) for name, cell in zip(HISTORY_COLUMNS, row, strict=False)}
             for row in rows
         ]
 
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
-        self.ensure()
         where, args = where_clause(industry, phase)
-        [result] = self.execute([
+        results = self.read([
             statement(f"select count(*) from interviews{where}", args),
         ])
-        rows = result.get("rows") or []
+        rows = results[0].get("rows") or [] if results else []
         return int(decode(rows[0][0]) or 0) if rows else 0
 
     def stats(self, days: int = 7) -> dict[str, Any]:
-        self.ensure()
         start = day_window(days)[0]
-        totals, phases, daily = self.execute([
+        results = self.read([
             statement("select count(*), avg(overall_score) from interviews"),
             statement("select phase, count(*) from interviews group by phase"),
             statement(
@@ -616,6 +660,9 @@ class TursoStore:
                 (start,),
             ),
         ])
+        if len(results) < 3:
+            return stats_payload(0, [], {}, {}, days)
+        totals, phases, daily = results
         total_rows = totals.get("rows") or []
         total = int(decode(total_rows[0][0]) or 0) if total_rows else 0
         average = decode(total_rows[0][1]) if total_rows else None
@@ -631,13 +678,12 @@ class TursoStore:
         return stats_payload(total, scores, phase_counts, daily_counts, days)
 
     def find(self, interview_id: str) -> dict[str, Any] | None:
-        self.ensure()
         sql = (
             f"select {', '.join(HISTORY_COLUMNS)} from interviews "
             "where id = ? limit 1"
         )
-        [result] = self.execute([statement(sql, (interview_id,))])
-        rows = result.get("rows") or []
+        results = self.read([statement(sql, (interview_id,))])
+        rows = results[0].get("rows") or [] if results else []
         if not rows:
             return None
         return {
@@ -646,13 +692,14 @@ class TursoStore:
         }
 
     def answers(self, interview_id: str) -> list[dict[str, Any]]:
-        self.ensure()
         sql = (
             f"select {', '.join(ANSWER_COLUMNS)} from answers "
             "where interview_id = ? order by turn_index asc"
         )
-        [result] = self.execute([statement(sql, (interview_id,))])
-        rows = result.get("rows") or []
+        results = self.read([statement(sql, (interview_id,))])
+        if not results:
+            return []
+        rows = results[0].get("rows") or []
         items = [
             {name: decode(cell) for name, cell in zip(ANSWER_COLUMNS, row, strict=False)}
             for row in rows
@@ -681,14 +728,13 @@ class TursoStore:
         self.execute([state_statement(interview_id, state)])
 
     def load_state(self, interview_id: str) -> dict[str, Any] | None:
-        self.ensure()
-        [result] = self.execute([
+        results = self.read([
             statement(
                 "select state from session_states where interview_id = ? limit 1",
                 (interview_id,),
             ),
         ])
-        rows = result.get("rows") or []
+        rows = results[0].get("rows") or [] if results else []
         if not rows:
             return None
         raw = decode(rows[0][0])
@@ -706,7 +752,10 @@ class TursoStore:
         ])
 
     def close(self) -> None:
-        return None
+        with self._session_lock:
+            session, self._session = self._session, None
+        if session is not None:
+            session.close()
 
 
 def build_store(config: StoreConfig | None = None) -> Store:

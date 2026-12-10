@@ -37,6 +37,18 @@ class FakeResponse:
         return self._body
 
 
+@pytest.fixture(autouse=True)
+def _session_post_goes_through_requests(monkeypatch):
+    """生产代码复用 ``requests.Session``；测试仍通过 monkeypatch ``requests.post`` 打桩。"""
+    import requests
+
+    monkeypatch.setattr(
+        requests.Session,
+        "post",
+        lambda self, *args, **kwargs: requests.post(*args, **kwargs),
+    )
+
+
 def ok_result(rows: list[list[dict]] | None = None) -> dict:
     return {
         "results": [
@@ -641,8 +653,8 @@ def test_turso_stats_uses_single_pipeline(monkeypatch):
     monkeypatch.setattr("requests.post", fake_post)
     store = TursoStore("https://db.turso.io", "tok")
     stats = store.stats(7)
-    # 建表一次 + 聚合一次；三个聚合语句在同一个 pipeline 里。
-    assert len(calls) == 2
+    # D10：只读聚合不再先建表，三个聚合语句仍在同一个 pipeline 里，只发一次请求。
+    assert len(calls) == 1
     assert len(calls[-1]["requests"]) == 4  # 3 条聚合 + close
     assert stats["total"] == 3
     assert stats["completed"] == 2
@@ -695,3 +707,117 @@ def test_turso_delete_clears_related_tables(monkeypatch):
     assert "delete from session_states" in statements[3]
     assert "delete from interviews" in statements[4]
     assert statements[-1].strip().lower() == "commit"
+
+
+def test_turso_reuses_one_http_session_and_closes_it():
+    store = TursoStore("https://db.turso.io", "tok")
+    first = store.session()
+    assert store.session() is first
+    store.close()
+    assert store._session is None
+
+
+def test_turso_retries_transient_network_error(monkeypatch):
+    import requests
+
+    store = TursoStore("https://db.turso.io", "tok", backoff=0)
+    calls: list[int] = []
+
+    def flaky(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.RequestException("blip")
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr(store.session(), "post", flaky)
+    [result] = store.execute([statement("select 1")])
+    assert result["rows"] == []
+    assert len(calls) == 2
+
+
+def test_turso_retries_server_error_then_succeeds(monkeypatch):
+    store = TursoStore("https://db.turso.io", "tok", backoff=0)
+    responses = [FakeResponse(status_code=503), FakeResponse(body=ok_result())]
+    calls: list[int] = []
+
+    def flaky(*_args, **_kwargs):
+        calls.append(1)
+        return responses.pop(0)
+
+    monkeypatch.setattr(store.session(), "post", flaky)
+    store.execute([statement("select 1")])
+    assert len(calls) == 2
+
+
+def test_turso_gives_up_after_retries_and_honours_no_retry(monkeypatch):
+    import requests
+
+    store = TursoStore("https://db.turso.io", "tok", retries=2, backoff=0)
+    calls: list[int] = []
+
+    def offline(*_args, **_kwargs):
+        calls.append(1)
+        raise requests.RequestException("offline")
+
+    monkeypatch.setattr(store.session(), "post", offline)
+    with pytest.raises(StoreError, match="无法连接 Turso"):
+        store.execute([statement("select 1")])
+    assert len(calls) == 3
+
+    calls.clear()
+    with pytest.raises(StoreError, match="无法连接 Turso"):
+        store.execute([statement("select 1")], retry=False)
+    assert len(calls) == 1
+
+
+def test_turso_reads_do_not_create_schema(monkeypatch):
+    payloads: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        payloads.append(json.loads(data))
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    assert store.history() == []
+    assert len(payloads) == 1
+    statements = [
+        item["stmt"]["sql"].lower()
+        for item in payloads[0]["requests"]
+        if "stmt" in item
+    ]
+    assert statements and all("create table" not in sql for sql in statements)
+
+
+def test_turso_read_of_missing_table_is_empty(monkeypatch):
+    body = {"results": [{"type": "error", "error": {"message": "no such table: interviews"}}]}
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=body))
+    store = TursoStore("https://db.turso.io", "tok")
+
+    assert store.history() == []
+    assert store.count() == 0
+    assert store.find("a") is None
+    assert store.answers("a") == []
+    assert store.load_state("a") is None
+    assert store.stats()["total"] == 0
+
+
+def test_turso_read_works_on_readonly_database(monkeypatch):
+    """只读账号/实例：读历史不建表，因此不会被写权限挡住。"""
+    body = ok_result([[{"type": "integer", "value": "7"}]])
+
+    def deny_schema(_url, data=None, **_kwargs):
+        payload = json.loads(data)
+        if any(
+            "create table" in item["stmt"]["sql"].lower()
+            for item in payload["requests"]
+            if "stmt" in item
+        ):
+            return FakeResponse(
+                body={"results": [{"type": "error", "error": {"message": "readonly"}}]}
+            )
+        return FakeResponse(body=body)
+
+    monkeypatch.setattr("requests.post", deny_schema)
+    store = TursoStore("https://db.turso.io", "tok")
+    assert store.count() == 7
