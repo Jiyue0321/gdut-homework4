@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any, Iterable, Protocol
 
 from agent.config import StoreConfig, load_store_config
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = (
     """
@@ -600,8 +603,16 @@ class TursoStore:
 
 
 def build_store(config: StoreConfig | None = None) -> Store:
-    """有 TURSO_DATABASE_URL 与 TURSO_AUTH_TOKEN 就落库，否则静默降级。"""
+    """有 TURSO_DATABASE_URL 与 TURSO_AUTH_TOKEN 就落库，否则降级为无持久化。
+
+    只配置了一半时明确告警，避免把「写错配置」误判成「本来就没配」。
+    """
     config = config or load_store_config()
     if not config.configured:
+        if config.url or config.token:
+            logger.log(logging.WARNING,
+                "Turso 配置不完整：需要同时提供 TURSO_DATABASE_URL 与 "
+                "TURSO_AUTH_TOKEN，已退回无持久化模式。"
+            )
         return NullStore()
     return TursoStore(config.url, getattr(config, 'token'))

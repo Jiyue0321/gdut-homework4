@@ -80,6 +80,7 @@ class Entry:
     tools: ToolProvider | None = None
     revision: int = 0
     persisted_turns: int = 0
+    storage_warning: str = ""
 
     def close(self) -> None:
         if self.orchestrator is not None:
@@ -190,6 +191,7 @@ def snapshot(entry: Entry) -> dict:
         "report": report,
         "has_narrative": bool(session.narrative),
         "error": public_error(session.error),
+        "storage_warning": entry.storage_warning,
         "metrics": entry.recorder.summary(),
         "logs": [
             {**event, "message": event["message"].split(" -> ", 1)[0]}
@@ -201,11 +203,18 @@ def snapshot(entry: Entry) -> dict:
 
 def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
     """把当前会话写入持久化层。失败只记日志，绝不打断面试主流程。"""
+    warning = {"message": ""}
+
+    def remember_warning(message: str) -> None:
+        warning["message"] = message
+
     entry.persisted_turns = persist_session(
         repo, str(interview_id), entry.session,
         created_at=entry.created_at, revision=entry.revision,
-        persisted_turns=entry.persisted_turns,
+        persisted_turns=entry.persisted_turns, on_error=remember_warning,
     )
+    # 本次写入成功则清空告警，失败则暴露给前端（不中断面试）。
+    entry.storage_warning = warning["message"]
 
 
 def restore_entry(repo: Store, interview_id: UUID) -> Entry | None:
@@ -321,9 +330,14 @@ def create_app(
         industry: Annotated[str | None, Query(min_length=1, max_length=30)] = None,
         phase: Annotated[str | None, Query(min_length=1, max_length=30)] = None,
     ):
+        try:
+            items = repo.history(limit, offset, industry=industry, phase=phase)
+            total = repo.count(industry=industry, phase=phase)
+        except StoreError as exc:
+            raise HTTPException(503, "历史记录暂时不可用，请检查存储配置后重试。") from exc
         return {
-            "items": repo.history(limit, offset, industry=industry, phase=phase),
-            "total": repo.count(industry=industry, phase=phase),
+            "items": items,
+            "total": total,
             "limit": limit,
             "offset": offset,
             "storage": repo.name,

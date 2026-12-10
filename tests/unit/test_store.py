@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -506,11 +507,14 @@ def test_persist_session_keeps_progress_when_write_fails():
         def save_bundle(self, interview, answers, state) -> None:
             raise StoreError("写入失败")
 
+    warnings: list[str] = []
     written = persist_session(
-        BrokenStore(), "a", _fake_session(3), created_at="t0", persisted_turns=1
+        BrokenStore(), "a", _fake_session(3), created_at="t0", persisted_turns=1,
+        on_error=warnings.append,
     )
     # 失败时不推进轮次计数，下次会重写这批答案。
     assert written == 1
+    assert warnings and "无法保存" in warnings[0]
 
 
 def test_memory_store_save_bundle_is_consistent():
@@ -549,3 +553,10 @@ def test_turso_save_bundle_uses_single_pipeline(monkeypatch):
     assert [s["sql"].count("insert into answers") for s in statements] == [0, 0, 1, 1, 0, 0]
     assert "insert into session_states" in statements[-2]["sql"]
     assert statements[-1]["sql"].strip().lower() == "commit"
+
+
+def test_build_store_warns_on_partial_configuration(caplog):
+    with caplog.at_level(logging.WARNING):
+        store = build_store(StoreConfig("https://db.turso.io", ""))
+    assert isinstance(store, NullStore)
+    assert "配置不完整" in caplog.text

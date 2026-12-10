@@ -9,7 +9,7 @@ from streamlit.runtime import Runtime
 import interview_api
 from agent.config import LLMConfig, VoiceConfig
 from agent.state import FinalReport, Phase, TurnDecision
-from agent.store import InterviewRecord
+from agent.store import InterviewRecord, StoreError
 from tests.fakes import make_question, make_score
 
 ANSWER = "我负责订单模块的缓存优化，完成压测后接口耗时从 800ms 降到 120ms。"
@@ -508,3 +508,32 @@ def test_end_interview_clears_persisted_state(api_client, resume_text, jd_text):
 
     with TestClient(interview_api.create_app()) as second:
         assert second.get(url).status_code == 404
+
+
+def test_history_maps_store_failure_to_503(api_client, local_store, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "history", broken)
+    response = api_client.get("/api/history")
+    assert response.status_code == 503
+    assert "暂时不可用" in response.json()["detail"]
+
+
+def test_write_failure_surfaces_storage_warning(
+    api_client, local_store, monkeypatch, resume_text, jd_text
+):
+    def broken(*_args, **_kwargs):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "save_bundle", broken)
+    url = f"/api/interviews/{uuid4()}"
+    started = api_client.put(url, json={"resume": resume_text, "jd": jd_text})
+    assert started.status_code == 200
+    assert started.json()["storage_warning"]
+
+    # 面试继续可用，且快照持续带出写入告警。
+    again = api_client.get(url)
+    assert again.status_code == 200
+    assert again.json()["storage_warning"]
+    assert again.json()["phase"] == "interview"

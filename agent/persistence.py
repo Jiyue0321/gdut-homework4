@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from agent.store import AnswerRecord, InterviewRecord, Store
 
 logger = logging.getLogger(__name__)
+
+STORAGE_WARNING = "面试记录暂时无法保存，请稍后重试。"
 
 
 def persist_session(
@@ -21,6 +23,7 @@ def persist_session(
     created_at: str,
     revision: int = 0,
     persisted_turns: int = 0,
+    on_error: Callable[[str], None] | None = None,
 ) -> int:
     """把一次面试的会话概要与新增轮次 upsert 到存储层。
 
@@ -71,5 +74,7 @@ def persist_session(
         )
     except Exception:  # noqa: BLE001 - 存储是增强项，不能影响正常面试
         logger.warning("面试记录写入失败，已跳过：%s", interview_id, exc_info=True)
+        if on_error is not None:
+            on_error(STORAGE_WARNING)
         return persisted_turns
     return total
