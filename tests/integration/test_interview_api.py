@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -395,7 +396,8 @@ def test_interviews_rejects_concurrent_request_on_same_session():
     interviews.close()
 
 
-def test_interviews_limits_total_sessions(monkeypatch):
+def test_interviews_rejects_when_all_sessions_busy(monkeypatch):
+    """容量满且会话都在处理请求时，无法淘汰，只能 503。"""
     monkeypatch.setattr(interview_api, "MAX_SESSIONS", 1)
     interviews = interview_api.Interviews()
     with interviews.use(uuid4(), create=True):
@@ -403,6 +405,27 @@ def test_interviews_limits_total_sessions(monkeypatch):
             with interviews.use(uuid4(), create=True):
                 pass
     assert error.value.status_code == 503
+    interviews.close()
+
+
+def test_interviews_evicts_least_recently_used_idle_session(monkeypatch):
+    """容量满时淘汰最久未用的空闲会话，而不是直接拒绝新会话。"""
+    monkeypatch.setattr(interview_api, "MAX_SESSIONS", 2)
+    interviews = interview_api.Interviews()
+    stale, recent, latest = uuid4(), uuid4(), uuid4()
+
+    with interviews.use(stale, create=True):
+        pass
+    with interviews.use(recent, create=True):
+        pass
+    # 直接设定最近使用时间，避免依赖系统时钟精度：stale 更久没被用过。
+    interviews.entries[stale].touched = monotonic() - 10
+    interviews.entries[recent].touched = monotonic() - 5
+    with interviews.use(latest, create=True):
+        pass
+
+    assert set(interviews.entries) == {recent, latest}
+    assert stale not in interviews.entries
     interviews.close()
 
 

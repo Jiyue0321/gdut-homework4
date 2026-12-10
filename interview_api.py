@@ -99,13 +99,6 @@ class Interviews:
         self, key: UUID, *, create: bool = False, restore: Callable[[], Entry | None] | None = None
     ) -> Iterator[Entry]:
         with self.lock:
-            expired = [
-                identifier for identifier, entry in self.entries.items()
-                if not entry.lock.locked() and monotonic() - entry.touched >= SESSION_TTL
-            ]
-            for identifier in expired:
-                self.entries.pop(identifier).close()
-
             entry = self.entries.get(key)
             if entry is None:
                 # 内存未命中且允许恢复时，从持久化层重建会话（进程重启/多 worker 场景）。
@@ -113,10 +106,10 @@ class Interviews:
                 if entry is None:
                     if not create:
                         raise HTTPException(404, "面试会话已结束或过期，请重新开始。")
-                    if len(self.entries) >= MAX_SESSIONS:
+                    if not self._reserve():
                         raise HTTPException(503, "当前会话数已达上限，请稍后再试。")
                     entry = Entry()
-                elif len(self.entries) >= MAX_SESSIONS:
+                elif not self._reserve():
                     entry.close()
                     raise HTTPException(503, "当前会话数已达上限，请稍后再试。")
                 self.entries[key] = entry
@@ -127,6 +120,32 @@ class Interviews:
         finally:
             entry.touched = monotonic()
             entry.lock.release()
+
+    def _reserve(self) -> bool:
+        """为即将加入的会话腾出一个位置；调用方已持有 ``self.lock``。
+
+        先清掉超时未用的会话，再按 ``touched`` 从旧到新淘汰空闲会话（LRU）。
+        正在处理请求（持锁）的会话不会被淘汰；腾不出位置时返回 ``False``。
+        """
+        now = monotonic()
+        expired = [
+            identifier for identifier, entry in self.entries.items()
+            if not entry.lock.locked() and now - entry.touched >= SESSION_TTL
+        ]
+        for identifier in expired:
+            self.entries.pop(identifier).close()
+
+        while len(self.entries) >= MAX_SESSIONS:
+            idle = [
+                (entry.touched, identifier)
+                for identifier, entry in self.entries.items()
+                if not entry.lock.locked()
+            ]
+            if not idle:
+                return False
+            _, identifier = min(idle)
+            self.entries.pop(identifier).close()
+        return True
 
     def remove(self, key: UUID) -> None:
         # 调用方已持有该会话的锁。
