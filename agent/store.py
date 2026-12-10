@@ -271,7 +271,8 @@ class MemoryStore:
         phase: str | None = None,
     ) -> list[dict[str, Any]]:
         matching = self._matching(industry, phase)
-        ordered = sorted(matching, key=lambda item: item.updated_at, reverse=True)
+        # 与后台表头「开始时间」保持一致：按面试开始时间倒序。
+        ordered = sorted(matching, key=lambda item: (item.created_at, item.id), reverse=True)
         return [summary(item) for item in ordered[offset:offset + limit]]
 
     def count(self, *, industry: str | None = None, phase: str | None = None) -> int:
@@ -519,7 +520,7 @@ class TursoStore:
         where, args = where_clause(industry, phase)
         sql = (
             f"select {', '.join(HISTORY_COLUMNS)} from interviews{where} "
-            "order by updated_at desc limit ? offset ?"
+            "order by created_at desc, id desc limit ? offset ?"
         )
         [result] = self.execute([statement(sql, (*args, limit, offset))])
         rows = result.get("rows") or []

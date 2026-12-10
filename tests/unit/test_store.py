@@ -81,9 +81,23 @@ def test_memory_store_upserts_and_keeps_created_at():
 def test_memory_store_sorts_history_and_honours_limit():
     store = MemoryStore()
     for index in range(3):
-        store.save_interview(InterviewRecord(id=str(index), updated_at=f"2026-12-0{index + 1}"))
+        store.save_interview(InterviewRecord(id=str(index), created_at=f"2026-12-0{index + 1}"))
     assert [item["id"] for item in store.history(limit=2)] == ["2", "1"]
     assert len(store.history()) == 3
+
+
+def test_history_orders_by_created_at_not_updated_at():
+    # D4：后台显示「开始时间」，排序也必须按 created_at，避免看起来像排错了。
+    store = MemoryStore()
+    store.save_interview(InterviewRecord(
+        id="old-but-active", created_at="2026-12-01T00:00:00+00:00",
+        updated_at="2026-12-09T23:00:00+00:00",
+    ))
+    store.save_interview(InterviewRecord(
+        id="new", created_at="2026-12-08T00:00:00+00:00",
+        updated_at="2026-12-08T00:00:00+00:00",
+    ))
+    assert [item["id"] for item in store.history()] == ["new", "old-but-active"]
 
 
 def test_memory_store_paginates_and_filters_history():
@@ -93,7 +107,7 @@ def test_memory_store_paginates_and_filters_history():
             id=f"i{index:02d}",
             industry="互联网后端" if index % 2 else "通用",
             phase="done" if index < 30 else "interview",
-            updated_at=f"2026-12-09T00:{index:02d}:00+00:00",
+            created_at=f"2026-12-09T00:{index:02d}:00+00:00",
         ))
 
     page = store.history(limit=10, offset=50)
@@ -293,6 +307,7 @@ def test_turso_history_applies_filters_and_offset(monkeypatch):
     assert store.history(10, 20, industry="互联网后端", phase="done") == []
     stmt = payloads[-1]["requests"][0]["stmt"]
     assert "where industry = ? and phase = ?" in stmt["sql"]
+    assert "order by created_at desc" in stmt["sql"]
     assert "limit ? offset ?" in stmt["sql"]
     assert stmt["args"] == [
         {"type": "text", "value": "互联网后端"},

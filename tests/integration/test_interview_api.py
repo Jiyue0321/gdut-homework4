@@ -204,7 +204,7 @@ def test_history_supports_pagination_and_filters(api_client, local_store):
             id=f"i{index:02d}",
             industry="互联网后端" if index % 2 else "通用",
             phase="done" if index < 30 else "interview",
-            updated_at=f"2026-12-09T00:{index:02d}:00+00:00",
+            created_at=f"2026-12-09T00:{index:02d}:00+00:00",
         ))
 
     body = api_client.get("/api/history?limit=10&offset=50").json()
