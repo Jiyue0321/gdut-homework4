@@ -30,6 +30,7 @@ function json(method, data) {
 
 export const api = {
   config: () => request('/config'),
+  adminConfig: () => request('/admin/config'),
   bank: () => request('/questions'),
   history: (limit = 20) => request(`/history?limit=${limit}`),
   asr: audio => request('/asr', {

@@ -55,6 +55,8 @@ watch(totalPages, count => { page.value = Math.min(page.value, count) })
 
 const logLevel = ref('')
 const selectedPrompt = ref('RESUME_ANALYST')
+const adminDetails = ref(null)
+const adminDetailsError = ref('')
 const visibleLogs = computed(() => (props.session?.logs ?? []).filter(entry => !logLevel.value || entry.level === logLevel.value))
 const modelSettings = computed(() => {
   const config = props.config
@@ -108,15 +110,29 @@ async function loadHistory() {
   }
 }
 
+async function loadAdminDetails() {
+  if (adminDetails.value) return
+  adminDetailsError.value = ''
+  try {
+    adminDetails.value = await api.adminConfig()
+  } catch (failure) {
+    adminDetailsError.value = failure.message
+  }
+}
+
 function formatTime(value) {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-onMounted(loadHistory)
+onMounted(() => {
+  loadHistory()
+  loadAdminDetails()
+})
 watch(activeTab, tab => {
   if (tab === 'a1') loadHistory()
+  if (tab === 'a3') loadAdminDetails()
 })
 watch(() => props.session?.revision, () => {
   if (activeTab.value === 'a1') loadHistory()
@@ -259,18 +275,19 @@ watch(() => props.session?.revision, () => {
                 <div v-for="[label, value] in interviewSettings" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
               </dl>
             </div>
+            <p v-if="adminDetailsError" class="hint" role="alert">{{ adminDetailsError }}</p>
             <details>
               <summary>查看 Prompt 模板</summary>
               <label for="prompt-template" class="fld">选择模板</label>
               <select id="prompt-template" v-model="selectedPrompt">
-                <option v-for="name in Object.keys(config.prompts)" :key="name">{{ name }}</option>
+                <option v-for="name in Object.keys(adminDetails?.prompts ?? {})" :key="name">{{ name }}</option>
               </select>
-              <pre class="multiline">{{ config.prompts[selectedPrompt] }}</pre>
+              <pre class="multiline">{{ adminDetails?.prompts?.[selectedPrompt] }}</pre>
             </details>
             <details>
               <summary>查看行业自动识别关键词</summary>
               <ul class="clean">
-                <li v-for="(keywords, name) in config.industry_keywords" :key="name">{{ name }} · {{ keywords.join('、') }}</li>
+                <li v-for="(keywords, name) in (adminDetails?.industry_keywords ?? {})" :key="name">{{ name }} · {{ keywords.join('、') }}</li>
               </ul>
             </details>
           </template>

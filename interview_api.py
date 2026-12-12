@@ -429,8 +429,14 @@ def create_app(
             "presence_penalty": DEFAULT_PRESENCE_PENALTY,
             "interview": asdict(InterviewConfig()),
             "agents": AGENT_LABELS,
-            "industry_keywords": INDUSTRY_KEYWORDS,
+        }
+
+    @application.get("/api/admin/config")
+    async def admin_settings():
+        """Prompt 模板与行业关键词属于内部资产，单独放在受保护的后台接口。"""
+        return {
             "prompts": {name: getattr(prompts, name) for name in PROMPT_NAMES},
+            "industry_keywords": INDUSTRY_KEYWORDS,
         }
 
     @application.get("/api/questions")

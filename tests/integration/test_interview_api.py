@@ -175,6 +175,24 @@ def test_config_exposes_voice_and_storage(api_client):
     assert set(body["voice"]) == {"enabled", "configured", "language"}
 
 
+def test_config_does_not_expose_prompts_or_keywords(api_client):
+    body = api_client.get("/api/config").json()
+    assert "prompts" not in body
+    assert "industry_keywords" not in body
+
+
+def test_admin_config_exposes_prompts_and_keywords(api_client):
+    body = api_client.get("/api/admin/config").json()
+    assert "RESUME_ANALYST" in body["prompts"]
+    assert body["industry_keywords"]
+
+
+def test_admin_config_requires_access_token_when_enabled(protected_client):
+    assert protected_client.get("/api/admin/config").status_code == 401
+    authorized = protected_client.get("/api/admin/config", headers={"X-API-Token": ACCESS})
+    assert authorized.status_code == 200
+
+
 def test_asr_is_disabled_without_credentials(monkeypatch, api_client):
     monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig())
     response = api_client.post(
