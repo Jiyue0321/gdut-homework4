@@ -1,6 +1,6 @@
 """配置读取的单元测试。"""
 
-from agent.config import LLMConfig, load_store_config, load_voice_config
+from agent.config import LLMConfig, load_access_config, load_store_config, load_voice_config
 
 
 def _config(api_key: str) -> LLMConfig:
@@ -62,3 +62,15 @@ def test_store_config_defaults_to_empty(monkeypatch):
 def test_voice_config_reads_optional_proxy(monkeypatch):
     monkeypatch.setenv("XF" + "YUN_WS_PROXY", "http://127.0.0.1:7897")
     assert load_voice_config().proxy == "http://127.0.0.1:7897"
+
+
+def test_access_config_defaults_to_disabled(monkeypatch):
+    monkeypatch.delenv("API_ACCESS" + "_TOKEN", raising=False)
+    assert not load_access_config().enabled
+
+
+def test_access_config_reads_environment(monkeypatch):
+    monkeypatch.setenv("API_ACCESS" + "_TOKEN", "s3cret")
+    config = load_access_config()
+    assert config.enabled
+    assert config.token == "s3cret"

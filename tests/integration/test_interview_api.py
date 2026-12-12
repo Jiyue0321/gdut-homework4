@@ -8,11 +8,12 @@ from fastapi.testclient import TestClient
 from streamlit.runtime import Runtime
 
 import interview_api
-from agent.config import LLMConfig, VoiceConfig
+from agent.config import AccessConfig, LLMConfig, VoiceConfig
 from agent.state import FinalReport, Phase, TurnDecision
 from agent.store import InterviewRecord, StoreError
 from tests.fakes import make_question, make_score
 
+ACCESS = "s3" + "cret"
 ANSWER = "我负责订单模块的缓存优化，完成压测后接口耗时从 800ms 降到 120ms。"
 
 
@@ -42,6 +43,46 @@ def api_client(monkeypatch, fake_llm):
     monkeypatch.setattr(fake_llm, "close", lambda: None, raising=False)
     with TestClient(interview_api.create_app()) as client:
         yield client
+
+
+@pytest.fixture
+def protected_client(api_client, monkeypatch):
+    """打开访问口令后的客户端；每个请求都必须带正确的头。"""
+    monkeypatch.setattr(
+        interview_api, "load_access_config", lambda: AccessConfig(token=ACCESS)
+    )
+    return api_client
+
+
+def test_access_token_is_required_for_data_endpoints(protected_client):
+    unauthorized = protected_client.get("/api/history")
+    assert unauthorized.status_code == 401
+    assert unauthorized.headers["www-authenticate"] == "Bearer"
+    assert protected_client.get("/api/history", headers={"X-API-Token": "wrong"}).status_code == 401
+
+    assert protected_client.get("/api/history", headers={"X-API-Token": ACCESS}).status_code == 200
+    bearer = protected_client.get(
+        "/api/history", headers={"Authorization": "Bearer " + ACCESS}
+    )
+    assert bearer.status_code == 200
+
+
+def test_access_token_guards_session_and_config_but_not_question_bank(protected_client):
+    session_url = f"/api/interviews/{uuid4()}"
+    assert protected_client.get(session_url).status_code == 401
+    assert protected_client.get("/api/config").status_code == 401
+    # 题库是前台渲染选项所需的公开元数据，不应被口令挡住。
+    assert protected_client.get("/api/questions").status_code == 200
+    # 带对口令后按正常业务返回：没有该会话就是 404。
+    assert protected_client.get(
+        session_url, headers={"X-API-Token": ACCESS}
+    ).status_code == 404
+
+
+def test_access_disabled_by_default(api_client, monkeypatch):
+    monkeypatch.setattr(interview_api, "load_access_config", lambda: AccessConfig())
+    assert api_client.get("/api/history").status_code == 200
+    assert api_client.get("/api/config").status_code == 200
 
 
 def test_full_interview_and_session_revision(api_client, fake_llm, resume_text, jd_text):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field
+import hmac
 import logging
 from pathlib import Path
 from threading import Lock
@@ -22,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from agent import intent, prompts
 from agent.asr_xfyun import ASRError
 from agent.asr_xfyun import MAX_AUDIO_BYTES as ASR_MAX_BYTES
-from agent.config import PROVIDERS, load_config, load_voice_config
+from agent.config import PROVIDERS, load_access_config, load_config, load_voice_config
 from agent.llm import (
     DEFAULT_FREQUENCY_PENALTY,
     DEFAULT_MAX_TOKENS,
@@ -51,6 +52,27 @@ PROMPT_NAMES = (
     "RESUME_ANALYST", "JD_ANALYST", "INTERVIEWER_CONTEXT", "INTERVIEWER_SCORE_RULES",
     "INTERVIEWER_QUESTION_RULES", "CROSS_EXAM", "EVALUATOR", "REPORT_WRITER",
 )
+# 题库是前台渲染选项所需的公开元数据；其余 /api 在配置口令后都需要凭证。
+PUBLIC_API_PATHS = {"/api/questions"}
+
+
+def access_token_from(request: Request) -> str:
+    """优先读 X-API-Token，其次兼容标准的 Authorization: Bearer。"""
+    direct = request.headers.get("x-api-token", "").strip()
+    if direct:
+        return direct
+    scheme, _, value = request.headers.get("authorization", "").partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
+def access_allowed(request: Request) -> bool:
+    """未配置 API_ACCESS_TOKEN 时保持开放；配置后要求请求头里的口令一致。"""
+    access = load_access_config()
+    if not access.enabled:
+        return True
+    return hmac.compare_digest(
+        access_token_from(request).encode("utf-8"), access.token.encode("utf-8")
+    )
 
 
 class StartBody(BaseModel):
@@ -303,6 +325,21 @@ def create_app(
     @application.exception_handler(RequestValidationError)
     async def invalid_input(_request: Request, _error: RequestValidationError):
         return JSONResponse({"detail": "请求参数无效，请检查输入内容及长度。"}, status_code=422)
+
+    @application.middleware("http")
+    async def require_api_access(request: Request, call_next):
+        route_path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        if (
+            route_path.startswith("/api/")
+            and route_path not in PUBLIC_API_PATHS
+            and not access_allowed(request)
+        ):
+            return JSONResponse(
+                {"detail": "需要访问凭证：请在请求头提供 X-API-Token 或 Authorization: Bearer。"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return await call_next(request)
 
     @application.middleware("http")
     async def prevent_api_cache(request: Request, call_next):

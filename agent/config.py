@@ -91,6 +91,17 @@ class VoiceConfig:
 
 
 @dataclass(frozen=True)
+class AccessConfig:
+    """接口访问口令；为空表示不启用，保持本地开发与单机演示的零配置体验。"""
+
+    token: str = ""
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.token)
+
+
+@dataclass(frozen=True)
 class StoreConfig:
     """Turso / libSQL 连接信息；缺任意一项就退回内存存储。"""
 
@@ -112,6 +123,11 @@ def load_voice_config() -> VoiceConfig:
         language=_secret("XFYUN_ASR_LANGUAGE") or "zh_cn",
         proxy=_secret("XFYUN_WS_PROXY"),
     )
+
+
+def load_access_config() -> AccessConfig:
+    """读取 API 访问口令；未配置时返回空口令，鉴权中间件会自动放行。"""
+    return AccessConfig(token=read_env("API_ACCESS_TOKEN"))
 
 
 def load_store_config() -> StoreConfig:
