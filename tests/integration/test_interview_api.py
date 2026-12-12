@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from streamlit.runtime import Runtime
 
 import interview_api
-from agent.config import AccessConfig, LLMConfig, VoiceConfig
+from agent.config import AccessConfig, LLMConfig, RateLimitConfig, VoiceConfig
 from agent.state import FinalReport, Phase, TurnDecision
 from agent.store import InterviewRecord, StoreError
 from tests.fakes import make_question, make_score
@@ -699,3 +699,41 @@ def test_history_report_without_report_data_returns_409(api_client, local_store)
     local_store.save_interview(InterviewRecord(id=interview_id, phase="interview"))
     response = api_client.get(f"/api/history/{interview_id}/report/md")
     assert response.status_code == 409
+
+
+def test_oversized_request_body_returns_413(api_client, monkeypatch):
+    monkeypatch.setattr(interview_api, "MAX_REQUEST_BYTES", 100)
+    response = api_client.put(
+        f"/api/interviews/{uuid4()}",
+        content=b"x" * 200,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+
+
+def test_request_within_size_limit_is_not_rejected(api_client, monkeypatch):
+    monkeypatch.setattr(interview_api, "MAX_REQUEST_BYTES", 100)
+    response = api_client.put(
+        f"/api/interviews/{uuid4()}",
+        content=b"{}",
+        headers={"Content-Type": "application/json"},
+    )
+    # 体积检查放行，交由参数校验返回 422，而不是 413。
+    assert response.status_code == 422
+
+
+def test_rate_limit_returns_429_with_retry_after(monkeypatch, fake_llm):
+    config = LLMConfig("https://api.deepseek.com/v1", "fixture-api-key", "test-model", use_mcp=False)
+    monkeypatch.setattr(interview_api, "load_config", lambda: config)
+    monkeypatch.setattr(interview_api, "LLMClient", lambda _: fake_llm)
+    monkeypatch.setattr(fake_llm, "close", lambda: None, raising=False)
+    monkeypatch.setattr(
+        interview_api, "load_rate_limit_config", lambda: RateLimitConfig(per_minute=60, burst=1)
+    )
+    with TestClient(interview_api.create_app()) as client:
+        assert client.get("/api/history").status_code == 200
+        blocked = client.get("/api/history")
+        assert blocked.status_code == 429
+        assert blocked.headers["retry-after"]
+        # 题库是公开元数据，不占用配额，仍可正常访问。
+        assert client.get("/api/questions").status_code == 200

@@ -102,6 +102,18 @@ class AccessConfig:
 
 
 @dataclass(frozen=True)
+class RateLimitConfig:
+    """按客户端 IP 的限流参数；`per_minute <= 0` 表示关闭限流。"""
+
+    per_minute: int = 120
+    burst: int = 40
+
+    @property
+    def enabled(self) -> bool:
+        return self.per_minute > 0
+
+
+@dataclass(frozen=True)
 class StoreConfig:
     """Turso / libSQL 连接信息；缺任意一项就退回内存存储。"""
 
@@ -128,6 +140,22 @@ def load_voice_config() -> VoiceConfig:
 def load_access_config() -> AccessConfig:
     """读取 API 访问口令；未配置时返回空口令，鉴权中间件会自动放行。"""
     return AccessConfig(token=read_env("API_ACCESS_TOKEN"))
+
+
+def _positive_int(value: str, fallback: int) -> int:
+    try:
+        number = int(value.strip())
+    except (TypeError, ValueError):
+        return fallback
+    return number
+
+
+def load_rate_limit_config() -> RateLimitConfig:
+    """读取限流配额；非法或缺失时回落到默认值，<=0 视为关闭。"""
+    return RateLimitConfig(
+        per_minute=_positive_int(read_env("API_RATE_LIMIT_PER_MINUTE"), 120),
+        burst=_positive_int(read_env("API_RATE_LIMIT_BURST"), 40),
+    )
 
 
 def load_store_config() -> StoreConfig:

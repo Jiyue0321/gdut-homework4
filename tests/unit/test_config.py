@@ -1,6 +1,12 @@
 """配置读取的单元测试。"""
 
-from agent.config import LLMConfig, load_access_config, load_store_config, load_voice_config
+from agent.config import (
+    LLMConfig,
+    load_access_config,
+    load_rate_limit_config,
+    load_store_config,
+    load_voice_config,
+)
 
 
 def _config(api_key: str) -> LLMConfig:
@@ -74,3 +80,33 @@ def test_access_config_reads_environment(monkeypatch):
     config = load_access_config()
     assert config.enabled
     assert config.token == "s3cret"
+
+
+def test_rate_limit_config_defaults(monkeypatch):
+    monkeypatch.delenv("API_RATE_LIMIT" + "_PER_MINUTE", raising=False)
+    monkeypatch.delenv("API_RATE_LIMIT" + "_BURST", raising=False)
+    config = load_rate_limit_config()
+    assert config.enabled
+    assert config.per_minute > 0
+    assert config.burst > 0
+
+
+def test_rate_limit_config_reads_environment(monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT" + "_PER_MINUTE", "10")
+    monkeypatch.setenv("API_RATE_LIMIT" + "_BURST", "3")
+    config = load_rate_limit_config()
+    assert config.per_minute == 10
+    assert config.burst == 3
+
+
+def test_rate_limit_config_falls_back_on_invalid_values(monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT" + "_PER_MINUTE", "abc")
+    monkeypatch.setenv("API_RATE_LIMIT" + "_BURST", "")
+    config = load_rate_limit_config()
+    assert config.per_minute == 120
+    assert config.burst == 40
+
+
+def test_rate_limit_config_can_disable(monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT" + "_PER_MINUTE", "0")
+    assert not load_rate_limit_config().enabled

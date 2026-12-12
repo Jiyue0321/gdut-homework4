@@ -23,7 +23,13 @@ from starlette.concurrency import run_in_threadpool
 from agent import intent, prompts
 from agent.asr_xfyun import ASRError
 from agent.asr_xfyun import MAX_AUDIO_BYTES as ASR_MAX_BYTES
-from agent.config import PROVIDERS, load_access_config, load_config, load_voice_config
+from agent.config import (
+    PROVIDERS,
+    load_access_config,
+    load_config,
+    load_rate_limit_config,
+    load_voice_config,
+)
 from agent.llm import (
     DEFAULT_FREQUENCY_PENALTY,
     DEFAULT_MAX_TOKENS,
@@ -33,6 +39,7 @@ from agent.llm import (
 )
 from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator
 from agent.persistence import persist_session
+from agent.ratelimit import TokenBucketLimiter
 from agent.state import AGENT_LABELS, Phase
 from agent.store import Store, StoreError, build_store, now as store_now
 from agent.telemetry import CountingChat, InstrumentedTools, Recorder
@@ -46,6 +53,16 @@ from mcp_server.question_bank import INDUSTRY_KEYWORDS, industries_in_bank, load
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_TTL = 60 * 60
 MAX_SESSIONS = 64
+# 单次请求体总大小上限：略高于单个文本字段上限，足以容纳一次正常提交，
+# 但挡住「两个 10 MB 字段拼在一起」这类把进程内存吃满的请求。
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
+# 调用大模型/语音识别的接口更贵，限流时按更高权重扣令牌。
+RATE_LIMIT_COSTS = {
+    "/api/asr": 2.0,
+    "/api/documents/extract": 2.0,
+}
+# 只读的公开元数据不占用限流配额，避免前台一进页面就被自己限流。
+RATE_LIMIT_EXEMPT = {"/api/questions"}
 logger = logging.getLogger(__name__)
 SourceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_BYTES)]
 PROMPT_NAMES = (
@@ -313,6 +330,8 @@ def create_app(
 ) -> FastAPI:
     interviews = Interviews()
     repo = store or build_store()
+    rate_limit = load_rate_limit_config()
+    limiter = TokenBucketLimiter(rate_limit.per_minute, rate_limit.burst)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -339,6 +358,32 @@ def create_app(
                 status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        return await call_next(request)
+
+    @application.middleware("http")
+    async def limit_api_requests(request: Request, call_next):
+        route_path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        if route_path.startswith("/api/") and route_path not in RATE_LIMIT_EXEMPT:
+            key = request.client.host if request.client else "unknown"
+            wait = limiter.consume(key, RATE_LIMIT_COSTS.get(route_path, 1.0))
+            if wait > 0:
+                return JSONResponse(
+                    {"detail": "请求过于频繁，请稍后再试。"},
+                    status_code=429,
+                    headers={"Retry-After": str(limiter.retry_after(wait))},
+                )
+        return await call_next(request)
+
+    @application.middleware("http")
+    async def enforce_request_size(request: Request, call_next):
+        route_path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        if route_path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH"}:
+            raw_length = request.headers.get("content-length", "").strip()
+            if raw_length.isdigit() and int(raw_length) > MAX_REQUEST_BYTES:
+                return JSONResponse(
+                    {"detail": "请求体过大，请缩小简历、JD 或文件后重试。"},
+                    status_code=413,
+                )
         return await call_next(request)
 
     @application.middleware("http")
