@@ -58,6 +58,14 @@ SCHEMA = (
         updated_at text not null
     )
     """,
+    """
+    create table if not exists session_logs (
+        interview_id text primary key,
+        updated_at text not null,
+        summary text not null,
+        events text not null
+    )
+    """,
 )
 
 HISTORY_COLUMNS = (
@@ -119,6 +127,7 @@ class Store(Protocol):
         interview: InterviewRecord,
         answers: list[AnswerRecord],
         state: dict[str, Any],
+        logs: dict[str, Any] | None = None,
     ) -> None: ...
     def history(
         self,
@@ -136,6 +145,7 @@ class Store(Protocol):
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None: ...
     def load_state(self, interview_id: str) -> dict[str, Any] | None: ...
     def delete_state(self, interview_id: str) -> None: ...
+    def logs(self, interview_id: str) -> dict[str, Any] | None: ...
     def close(self) -> None: ...
 
 
@@ -219,6 +229,7 @@ class NullStore:
         interview: InterviewRecord,
         answers: list[AnswerRecord],
         state: dict[str, Any],
+        logs: dict[str, Any] | None = None,
     ) -> None:
         return None
 
@@ -256,6 +267,9 @@ class NullStore:
     def delete_state(self, interview_id: str) -> None:
         return None
 
+    def logs(self, interview_id: str) -> dict[str, Any] | None:
+        return None
+
     def close(self) -> None:
         return None
 
@@ -269,6 +283,7 @@ class MemoryStore:
         self._interviews: dict[str, InterviewRecord] = {}
         self._answers: dict[tuple[str, int], AnswerRecord] = {}
         self._states: dict[str, dict[str, Any]] = {}
+        self._logs: dict[str, dict[str, Any]] = {}
         self._lock = Lock()
 
     def save_interview(self, record: InterviewRecord) -> None:
@@ -289,6 +304,7 @@ class MemoryStore:
         interview: InterviewRecord,
         answers: list[AnswerRecord],
         state: dict[str, Any],
+        logs: dict[str, Any] | None = None,
     ) -> None:
         """一次性写入摘要、本轮答案与会话状态；内存实现天然原子。"""
         with self._lock:
@@ -301,6 +317,8 @@ class MemoryStore:
             for record in answers:
                 self._answers[(record.interview_id, record.index)] = record
             self._states[interview.id] = json.loads(json.dumps(state, ensure_ascii=False))
+            if logs is not None:
+                self._logs[interview.id] = json.loads(json.dumps(logs, ensure_ascii=False))
 
     def records(self, interview_id: str) -> list[AnswerRecord]:
         with self._lock:
@@ -376,6 +394,7 @@ class MemoryStore:
             ]:
                 self._answers.pop(key, None)
             self._states.pop(interview_id, None)
+            self._logs.pop(interview_id, None)
         return existed
 
     def save_state(self, interview_id: str, state: dict[str, Any]) -> None:
@@ -390,6 +409,11 @@ class MemoryStore:
     def delete_state(self, interview_id: str) -> None:
         with self._lock:
             self._states.pop(interview_id, None)
+
+    def logs(self, interview_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            logs = self._logs.get(interview_id)
+        return json.loads(json.dumps(logs, ensure_ascii=False)) if logs else None
 
     def close(self) -> None:
         return None
@@ -465,6 +489,15 @@ on conflict(interview_id) do update set
     updated_at = excluded.updated_at
 """
 
+LOG_UPSERT = """
+insert into session_logs (interview_id, updated_at, summary, events)
+values (?, ?, ?, ?)
+on conflict(interview_id) do update set
+    updated_at = excluded.updated_at,
+    summary = excluded.summary,
+    events = excluded.events
+"""
+
 
 def interview_statement(record: InterviewRecord) -> dict[str, Any]:
     return statement(INTERVIEW_UPSERT, (
@@ -487,6 +520,15 @@ def state_statement(interview_id: str, state: dict[str, Any]) -> dict[str, Any]:
         interview_id,
         json.dumps(state, ensure_ascii=False),
         now(),
+    ))
+
+
+def logs_statement(interview_id: str, logs: dict[str, Any]) -> dict[str, Any]:
+    return statement(LOG_UPSERT, (
+        interview_id,
+        now(),
+        json.dumps(logs.get("summary") or {}, ensure_ascii=False),
+        json.dumps(logs.get("events") or [], ensure_ascii=False),
     ))
 
 
@@ -607,15 +649,19 @@ class TursoStore:
         interview: InterviewRecord,
         answers: list[AnswerRecord],
         state: dict[str, Any],
+        logs: dict[str, Any] | None = None,
     ) -> None:
         """摘要、本轮新增答案与会话状态合并进一个 pipeline，只发一次 HTTP 请求。
 
         整批包在 ``begin`` / ``commit`` 里，失败时不会留下「摘要已更新、答案只写一半」。
+        ``logs`` 给定时，调用日志也并入同一事务一起落库。
         """
         self.ensure()
         statements = [statement("begin"), interview_statement(interview)]
         statements.extend(answer_statement(record) for record in answers)
         statements.append(state_statement(interview.id, state))
+        if logs is not None:
+            statements.append(logs_statement(interview.id, logs))
         statements.append(statement("commit"))
         self.execute(statements)
 
@@ -717,6 +763,7 @@ class TursoStore:
             statement("select count(*) from interviews where id = ?", (interview_id,)),
             statement("delete from answers where interview_id = ?", (interview_id,)),
             statement("delete from session_states where interview_id = ?", (interview_id,)),
+            statement("delete from session_logs where interview_id = ?", (interview_id,)),
             statement("delete from interviews where id = ?", (interview_id,)),
             statement("commit"),
         ])
@@ -750,6 +797,23 @@ class TursoStore:
         self.execute([
             statement("delete from session_states where interview_id = ?", (interview_id,)),
         ])
+
+    def logs(self, interview_id: str) -> dict[str, Any] | None:
+        results = self.read([
+            statement(
+                "select summary, events from session_logs where interview_id = ? limit 1",
+                (interview_id,),
+            ),
+        ])
+        rows = results[0].get("rows") or [] if results else []
+        if not rows:
+            return None
+        summary = decode(rows[0][0])
+        events = decode(rows[0][1])
+        return {
+            "summary": json.loads(summary) if summary else {},
+            "events": json.loads(events) if events else [],
+        }
 
     def close(self) -> None:
         with self._session_lock:

@@ -237,7 +237,9 @@ def persist(repo: Store, interview_id: UUID, entry: Entry) -> None:
     entry.persisted_turns = persist_session(
         repo, str(interview_id), entry.session,
         created_at=entry.created_at, revision=entry.revision,
-        persisted_turns=entry.persisted_turns, on_error=remember_warning,
+        persisted_turns=entry.persisted_turns,
+        logs=entry.recorder.to_log(),
+        on_error=remember_warning,
     )
     # 本次写入成功则清空告警，失败则暴露给前端（不中断面试）。
     entry.storage_warning = warning["message"]
@@ -259,6 +261,10 @@ def restore_entry(repo: Store, interview_id: UUID) -> Entry | None:
         session = InterviewSession.from_state(state["session"])
         config = load_config()
         recorder = Recorder()
+        try:
+            recorder.load_log(repo.logs(str(interview_id)))
+        except StoreError:
+            logger.warning("读取调用日志失败：%s", interview_id, exc_info=True)
         client = LLMClient(config)
         tools = InstrumentedTools(open_tools(config), recorder)
         orchestrator = Orchestrator(
@@ -381,11 +387,19 @@ def create_app(
         try:
             item = repo.find(str(interview_id))
             answers = repo.answers(str(interview_id)) if item is not None else []
+            logs = repo.logs(str(interview_id)) if item is not None else None
         except StoreError as exc:
             raise HTTPException(503, "历史记录暂时不可用，请检查存储配置后重试。") from exc
         if item is None:
             raise HTTPException(404, "未找到该面试记录。")
-        return {"item": item, "answers": answers, "storage": repo.name}
+        logs = logs or {}
+        return {
+            "item": item,
+            "answers": answers,
+            "storage": repo.name,
+            "metrics": logs.get("summary") or None,
+            "logs": logs.get("events") or [],
+        }
 
     @application.get("/api/history/{interview_id}/report/{format}")
     def history_report(interview_id: UUID4, format: Literal["md", "pdf"]):

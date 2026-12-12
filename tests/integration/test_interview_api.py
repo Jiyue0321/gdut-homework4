@@ -493,6 +493,27 @@ def test_session_recovers_after_process_restart(api_client, resume_text, jd_text
         assert advanced.json()["revision"] == 2
 
 
+def test_call_logs_survive_restart(api_client, resume_text, jd_text):
+    """模拟进程重启：历史详情仍能读到模型/工具调用统计，而不是空记录。"""
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    start_input = {"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+
+    with TestClient(interview_api.create_app()) as first:
+        state = first.put(url, json=start_input).json()
+        state = first.post(
+            f"{url}/answers", json={"revision": state["revision"], "answer": ANSWER}
+        ).json()
+        assert state["metrics"]["llm_calls"] > 0
+
+    with TestClient(interview_api.create_app()) as second:
+        body = second.get(f"/api/history/{interview_id}").json()
+        assert body["metrics"]["llm_calls"] > 0
+        assert body["metrics"]["tool_calls"] >= 1
+        assert "llm_errors" in body["metrics"]
+        assert body["logs"]
+
+
 def test_finished_session_exports_report_after_restart(api_client, resume_text, jd_text):
     interview_id = str(uuid4())
     url = f"/api/interviews/{interview_id}"

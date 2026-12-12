@@ -504,8 +504,8 @@ class RecordingStore:
     def __init__(self) -> None:
         self.bundles: list[tuple] = []
 
-    def save_bundle(self, interview, answers, state) -> None:
-        self.bundles.append((interview, answers, state))
+    def save_bundle(self, interview, answers, state, logs=None) -> None:
+        self.bundles.append((interview, answers, state, logs))
 
 
 def test_persist_session_only_writes_new_turns():
@@ -516,7 +516,7 @@ def test_persist_session_only_writes_new_turns():
         store, "a", session, created_at="t0", revision=3, persisted_turns=1
     )
     assert written == 3
-    [_interview, answers, state] = store.bundles[0]
+    [_interview, answers, state, _logs] = store.bundles[0]
     assert [record.index for record in answers] == [1, 2]
     assert state["revision"] == 3
 
@@ -528,11 +528,20 @@ def test_persist_session_only_writes_new_turns():
     assert store.bundles[1][1] == []
 
 
+def test_persist_session_forwards_call_logs():
+    store = RecordingStore()
+    logs = {"summary": {"llm_calls": 2, "tool_calls": 1, "llm_errors": 0}, "events": [{"kind": "llm"}]}
+    persist_session(
+        store, "a", _fake_session(1), created_at="t0", revision=1, logs=logs
+    )
+    assert store.bundles[0][3] == logs
+
+
 def test_persist_session_keeps_progress_when_write_fails():
     class BrokenStore:
         name = "broken"
 
-        def save_bundle(self, interview, answers, state) -> None:
+        def save_bundle(self, interview, answers, state, logs=None) -> None:
             raise StoreError("写入失败")
 
     warnings: list[str] = []
@@ -662,6 +671,62 @@ def test_turso_stats_uses_single_pipeline(monkeypatch):
     assert stats["by_phase"] == {"done": 2, "interview": 1}
 
 
+def test_memory_store_logs_roundtrip_and_delete():
+    store = MemoryStore()
+    logs = {"summary": {"llm_calls": 3, "tool_calls": 2, "llm_errors": 1}, "events": [{"kind": "tool"}]}
+    store.save_bundle(
+        InterviewRecord(id="a"),
+        [AnswerRecord(interview_id="a", index=0, answer="一")],
+        {"revision": 1},
+        logs,
+    )
+    assert store.logs("a") == logs
+    assert store.delete("a") is True
+    assert store.logs("a") is None
+
+
+def test_null_store_logs_is_none():
+    assert NullStore().logs("a") is None
+
+
+def test_turso_save_bundle_writes_logs_in_same_pipeline(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(_url, data=None, **_kwargs):
+        calls.append(json.loads(data))
+        return FakeResponse(body=ok_result())
+
+    monkeypatch.setattr("requests.post", fake_post)
+    store = TursoStore("https://db.turso.io", "tok")
+    store.save_bundle(
+        InterviewRecord(id="a", created_at="t0"),
+        [],
+        {"revision": 1},
+        {"summary": {"llm_calls": 1}, "events": []},
+    )
+    statements = [item["stmt"]["sql"] for item in calls[-1]["requests"] if "stmt" in item]
+    assert statements[0].strip().lower() == "begin"
+    assert "insert into session_logs" in statements[-2]
+    assert statements[-1].strip().lower() == "commit"
+
+
+def test_turso_logs_reads_persisted_summary_and_events(monkeypatch):
+    row = [
+        {"type": "text", "value": json.dumps({"llm_calls": 2, "tool_calls": 1, "llm_errors": 0})},
+        {"type": "text", "value": json.dumps([{"kind": "llm", "message": "ok"}])},
+    ]
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=ok_result([row])))
+    store = TursoStore("https://db.turso.io", "tok")
+    logs = store.logs("a")
+    assert logs["summary"]["llm_calls"] == 2
+    assert logs["events"][0]["kind"] == "llm"
+
+
+def test_turso_logs_missing_returns_none(monkeypatch):
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=ok_result([])))
+    assert TursoStore("https://db.turso.io", "tok").logs("a") is None
+
+
 def test_memory_store_delete_removes_all_parts():
     store = MemoryStore()
     store.save_bundle(
@@ -689,7 +754,7 @@ def test_turso_delete_clears_related_tables(monkeypatch):
 
     body = {"results": [
         ok(), ok([[{"type": "integer", "value": "1"}]]),
-        ok(), ok(), ok(), ok(),
+        ok(), ok(), ok(), ok(), ok(),
         {"type": "ok", "response": {"type": "close"}},
     ]}
     calls: list[dict] = []
@@ -705,7 +770,8 @@ def test_turso_delete_clears_related_tables(monkeypatch):
     assert statements[0].strip().lower() == "begin"
     assert "delete from answers" in statements[2]
     assert "delete from session_states" in statements[3]
-    assert "delete from interviews" in statements[4]
+    assert "delete from session_logs" in statements[4]
+    assert "delete from interviews" in statements[5]
     assert statements[-1].strip().lower() == "commit"
 
 

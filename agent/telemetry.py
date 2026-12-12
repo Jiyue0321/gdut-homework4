@@ -92,6 +92,20 @@ class Recorder:
             "unique_tools": len({e["message"].split(" -> ")[0] for e in tool_events}),
         }
 
+    def to_log(self) -> dict[str, Any]:
+        """导出可落库的观测数据：统计摘要 + 事件明细。"""
+        return {"summary": self.summary(), "events": [dict(event) for event in self.events]}
+
+    def load_log(self, data: dict[str, Any] | None) -> None:
+        """从持久化数据恢复统计与事件，用于重启后继续累计（缺失则保持为空）。"""
+        if not data:
+            return
+        summary = data.get("summary") or {}
+        self.llm_calls = int(summary.get("llm_calls") or 0)
+        self.tool_calls = int(summary.get("tool_calls") or 0)
+        self.llm_errors = int(summary.get("llm_errors") or 0)
+        self.events = [dict(event) for event in data.get("events") or []]
+
     def rows(self) -> list[dict[str, Any]]:
         """日志页表格：时间、级别、类型、内容、耗时。"""
         return [

@@ -23,6 +23,7 @@ def persist_session(
     created_at: str,
     revision: int = 0,
     persisted_turns: int = 0,
+    logs: dict[str, Any] | None = None,
     on_error: Callable[[str], None] | None = None,
 ) -> int:
     """把一次面试的会话概要与新增轮次 upsert 到存储层。
@@ -71,6 +72,7 @@ def persist_session(
                 "created_at": created_at,
                 "session": session.to_state(),
             },
+            logs,
         )
     except Exception:  # noqa: BLE001 - 存储是增强项，不能影响正常面试
         logger.warning("面试记录写入失败，已跳过：%s", interview_id, exc_info=True)
