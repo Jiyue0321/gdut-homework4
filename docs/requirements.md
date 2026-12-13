@@ -1,8 +1,8 @@
 # 软件需求规格说明书
 
 **项目名称**：面面俱到 · 模拟面试多智能体
-**文档版本**：V1.9.1
-**编写日期**：2026-11-04　**最近更新**：2026-12-01
+**文档版本**：V2.0
+**编写日期**：2026-11-04　**最近更新**：2026-12-13
 **所属课程**：软件工程
 **团队仓库**：https://github.com/Jiyue0321/gdut-homework4
 
@@ -35,10 +35,14 @@
 - 多面试官轮流提问、单轮自适应追问
 - 交叉拷问与确定性评分聚合
 - 复盘报告生成，Markdown 与 PDF 双格式导出
-- Streamlit Cloud 公网部署
+- 浏览器录音、讯飞语音听写转写与题目朗读
+- 面试与逐题记录持久化，历史查询、详情、导出与删除，后台聚合统计
+- Vue 前端（Vercel 主站）与 FastAPI 接口（挂载在 Streamlit 进程）
+- 访问口令、请求体大小上限与按 IP 限流
+- Streamlit Cloud 与 Vercel 公网部署
 
-**范围外**（本版本不做）：硬件联动、语音输入输出（仅预留接口）、扫描件 OCR 识别、
-.docx / .doc 解析、账号体系与多用户数据持久化、面试历史与能力成长曲线。
+**范围外**（本版本不做）：硬件联动、扫描件 OCR 识别、.docx / .doc 解析、
+多用户账号体系与按用户隔离的数据归属、能力成长曲线可视化。
 
 ### 1.3 术语与缩略语
 
@@ -54,7 +58,7 @@
 | 交叉拷问 | 三位面试官从各自视角对同一道题独立打分，取中位数合并 |
 | Rubric | 单题的评分要点与「优秀回答特征」 |
 | MCP | Model Context Protocol，本项目用于把确定性工具以独立进程暴露给编排层 |
-| VAD | 语音活动检测（语音功能预留，未实现） |
+| VAD | 语音活动检测（本期未单独实现，由讯飞 `eos` 参数负责断句） |
 
 ### 1.4 参考文档
 
@@ -82,6 +86,8 @@
 | 12 | 2026-11-24 | V1.8 | Alpha 冲刺：接入 CI 与覆盖率（S3）；补充 N5 性能实测数据与未达标说明；文档版本号、日期与代码现状对齐 | 苏炜康 |
 | 13 | 2026-12-01 | V1.9 | Alpha 定稿：界面按原型重构为原生 Streamlit 三视图（`ui/theme.py`、`ui/components.py`、`ui/admin.py`），删除 Vue + FastAPI 并行界面；用例更新为 205 条、覆盖率基线 86%；补充界面层与观测层在 10.2 的代码对应关系 | 苏炜康 |
 | 14 | 2026-12-01 | V1.9.1 | 已答题由堆叠改为单题翻页（上一题 / 下一题，默认最新）；导出文件名改为「面面俱到_岗位_复盘报告_日期」；用例 212 条 | 苏炜康 |
+| 15 | 2026-12-08 | V1.10 | Beta 功能冲刺：Vue + FastAPI 恢复为线上主站（V1.9「删除 Vue 并行界面」作废）；接入讯飞语音听写与题目朗读（F12）；Turso 持久化与历史接口（F13）；新增 Playwright 浏览器冒烟；用例 257 条、覆盖率 89% | 苏炜康 |
+| 16 | 2026-12-13 | V2.0 | Beta 收口：补齐会话恢复与日志落库、批量写入、历史分页/详情/导出/删除、聚合统计（F13/F14）；新增访问口令、限流与请求体上限（N9/N10）；`/api/config` 收敛内部配置；用例 387 条、覆盖率 93%；重构模块与代码对应关系（§8.3、§10.2） | 苏炜康 |
 
 ---
 
@@ -160,7 +166,9 @@
 | --- | --- |
 | 客户端 | Chrome / Edge 最新版（桌面浏览器），无需安装 |
 | 服务端 | Streamlit Cloud 免费实例；本地为 Windows 11 + Python 3.13.2 |
-| 依赖 | 见 `requirements.txt`：streamlit / openai / mcp / pydantic / plotly / python-dotenv / reportlab / pdfplumber / pytest / pytest-cov |
+| 前端 | Vue 3 + Vite，构建产物部署在 Vercel；通过同源重写调用后端 `/api/*` |
+| 依赖 | 见 `requirements.txt`：streamlit / openai / mcp / pydantic / plotly / python-dotenv / reportlab / pdfplumber / requests / websockets / pytest / pytest-cov；浏览器冒烟测试另见 `requirements-browser.txt` |
+| 外部服务 | 大模型（OpenAI 兼容）、Turso（可选持久化）、讯飞语音听写（可选语音） |
 | 大模型 | 任意 OpenAI 兼容接口，默认 DeepSeek `deepseek-chat` |
 | 网络 | 需要访问大模型 API |
 
@@ -171,13 +179,17 @@
 2. **评分的确定性**：模型只产出 rubric 与各维度分，加权、裁剪、交叉合并由 `mcp_server/rubric.py` 完成。
 3. **密钥安全**：API Key 只存放在 `.env`（本地）或 Streamlit Secrets（云端），
    不得出现在仓库、日志、界面回显中。
-4. **无数据库**：本版本所有会话状态保存在 Streamlit `session_state`，不落盘（导出报告除外）。
+4. **持久化可降级**：面试与逐题记录写入 Turso（libSQL over HTTPS）；未配置时退回进程内存储，
+   面试主流程不受影响。会话状态按需落库，进程重启后可从持久化状态恢复。
 5. **工具层可降级**：MCP 子进程在云端若不可用，可切换到进程内直调，功能不变。
-6. **语音可插拔**：面试引擎与界面只传递字符串，语音能力通过 Protocol 预留。
+6. **语音可插拔**：面试引擎与界面只传递字符串；语音识别通过 `ASR` Protocol 装配，
+   未配置凭证时自动退回空实现，前端隐藏语音按钮。
 7. **导出同源**：Markdown 与 PDF 都从同一份 `report_data` 渲染，不重复计算评分，
    三处（页面、Markdown、PDF）的分数与结论必须一致。
 8. **题库只做参考不做兜底**：面试官自主生成问题，题库按行业提供同风格参考题；
    题库抽题失败时静默降级，不阻塞面试。
+9. **公开部署最小防护**：可选访问口令统一保护 `/api/*`，JSON 请求体有总大小上限，
+   按客户端 IP 做令牌桶限流；所有失败都返回可读中文提示，不泄露堆栈。
 
 ### 4.5 假设与依赖
 
@@ -359,6 +371,55 @@
   3. 正常面试回答（即使恰好包含 1 个「bug」等关键词）仍被判定为有效，不误伤正常作答。
   4. 判定为纯规则实现，不调用大模型，单次判定耗时 < 5 ms。
 
+#### F12 语音作答与题目朗读
+
+- **描述**：面试进行页提供「语音作答」：浏览器录音后在本地重采样为 16 kHz / 16 bit / 单声道 PCM，
+  提交到 `POST /api/asr` 由讯飞语音听写转成文字并回填回答框；同时提供「朗读题目」，
+  用浏览器 TTS 朗读当前题目。
+- **输入**：浏览器麦克风音频（≤ 60 秒）、当前题目文本。
+- **输出**：识别文本、语音播放。
+- **验收标准**：
+  1. 点击「语音作答」后请求麦克风权限并开始计时；再次点击结束录音并自动转写。
+  2. 录完的音频不再按实时速度回放：30 秒以内的回答在正常网络下 **≤ 3 秒**返回文本。
+  3. 识别失败时显示中文提示（未启用 / 未配置 / 音频过长 / 鉴权失败），录音不丢失、可重新提交。
+  4. 未配置语音凭证时 `/api/asr` 返回 503，前端不显示语音按钮。
+  5. 非二进制请求体返回 415；空音频或超过 60 秒返回 422。
+  6. 浏览器不支持 TTS 时不显示「朗读题目」；支持时可开始与停止朗读。
+  7. 语音识别只发生在提交前，识别文本进入回答框后仍可手动修改。
+
+#### F13 面试记录持久化与历史
+
+- **描述**：面试摘要、逐题问答、完整会话状态与模型/工具调用日志写入持久化存储；
+  提供历史列表、详情、报告导出与删除接口。未配置 Turso 时退回进程内存储，功能降级但不报错。
+- **输入**：面试会话、历史查询参数。
+- **输出**：历史分页列表、单场详情、Markdown / PDF 报告、删除结果。
+- **验收标准**：
+  1. 配置 Turso 后，完成或进行中的面试都能在 `GET /api/history` 中查到，按开始时间倒序。
+  2. 列表支持 `limit` / `offset` / `industry` / `phase`，响应包含 `total`；最多可翻完全部记录。
+  3. `GET /api/history/{id}` 返回摘要、逐题 `question/answer/score/is_followup`、
+     `metrics` 与 `logs`；不存在的 ID 返回 404。
+  4. `GET /api/history/{id}/report/{format}` 不依赖内存会话，进程重启后仍可导出；
+     没有报告返回 409，渲染失败返回 502。
+  5. `DELETE /api/history/{id}` 同时清理摘要、答案、会话状态与日志；删除后列表与详情都不再返回。
+  6. 存储故障时读接口返回 503 与可读中文提示；写入失败时面试继续，快照带 `storage_warning`。
+  7. 每次作答只写入本轮新增的答案，HTTP 请求数不随历史轮次线性增长；失败不推进已写轮次计数。
+  8. 会话过期或进程重启后，凭同一 ID 仍可继续作答与导出报告。
+  9. 未配置 `TURSO_*` 时 `storage="none"`，历史为空，面试主流程不受影响。
+
+#### F14 后台聚合与配置暴露面
+
+- **描述**：后台展示跨会话的会话总数、完成率、平均总分与近 7 天趋势；
+  前台配置接口只返回渲染必需字段，Prompt 模板与行业关键词移到受保护的内部接口。
+- **输入**：统计窗口天数、配置读取请求。
+- **输出**：`GET /api/stats` 聚合结果、`GET /api/config` 前台配置、`GET /api/admin/config` 内部资产。
+- **验收标准**：
+  1. `/api/stats?days=7` 返回 `total`、`completed`、`completion_rate`、`average_score`、
+     `by_phase`、`by_day`（连续日期补零）与 `window_days`，数值与手算一致。
+  2. 完成口径与面试状态机一致：阶段为 `report` 或 `done` 视为完成。
+  3. `/api/config` 不再包含 `prompts` 与 `industry_keywords`。
+  4. `/api/admin/config` 返回 Prompt 模板与行业关键词，并受访问口令保护。
+  5. 存储故障时统计接口返回 503，不返回堆栈。
+
 ### 5.3 非功能需求
 
 #### N1 大模型配置可切换
@@ -382,12 +443,13 @@
 
 #### N4 质量保证
 
-- 单元测试覆盖评分聚合、题库抽题与行业识别、工具函数、状态机与提示构建；
+- 单元测试覆盖评分聚合、题库抽题与行业识别、工具函数、状态机、提示构建、语音分帧与存储 pipeline；
 - 集成测试用脚本化假模型跑完整面试，并使用 golden 快照校验报告格式；
-- 界面流程使用 Streamlit `AppTest` 端到端验证。
-- **验收**：`pytest` 全绿，slow 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
+- 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有一条 Playwright 浏览器冒烟（`slow`，默认跳过）。
+- **验收**：`pytest` 全绿，`slow` 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
-  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **86%**（212 条用例，2366 条语句）。
+  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **93%**（387 条用例，3493 条语句，未覆盖 236 条）。
+  测试通过 `tests/conftest.py` 的自动 fixture 使用内存存储与假 ASR，CI 不连接真实 Turso 或讯飞。
 
 #### N5 性能
 
@@ -426,15 +488,43 @@
   无需用户重开面试。
 - **验收**：复盘智能体抛错后，报告页仍显示总分与雷达图，并出现重试按钮；点击后重新生成文字结论。
 
+#### N9 访问控制
+
+- 通过 `API_ACCESS_TOKEN` 启用部署级访问口令；启用后所有 `/api/*` 请求必须携带
+  `X-API-Token` 或 `Authorization: Bearer <token>`，`/api/questions` 作为公开元数据除外。
+- 口令比较使用常量时间比较，避免时序侧信道；未配置口令时保持开放，便于本地开发。
+- **验收**：配置口令后，未带凭证访问 `/api/history` 返回 401 并带 `WWW-Authenticate: Bearer`；
+  携带正确凭证返回 200；`/api/questions` 不受影响。Vue 通过构建期 `VITE_SITE_GATE` 自动附带请求头。
+- **边界**：这是「部署级单口令」，不是多用户账号体系；持有口令的客户端视为同一使用者。
+
+#### N10 资源与配额治理
+
+- 所有 `/api/*` 的 `POST/PUT/PATCH` 请求体总大小上限为 **12 MB**，超限返回 413。
+- 按客户端 IP 维护令牌桶：默认 **120 次/分钟**、突发 **40**，可用
+  `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_BURST` 调整，`<=0` 关闭。
+  语音识别与文档解析按 2 个令牌计费，`/api/questions` 不占配额。
+- **验收**：超过 12 MB 的 JSON 返回 413；短时间连续请求触发 429 并带 `Retry-After`。
+- **边界**：限流按进程内 IP 计数，多 worker 或反向代理后各自独立，生产环境应由网关/CDN 承担。
+
+#### N11 会话恢复与可观测性持久化
+
+- 会话的可序列化状态随每题落库，内存未命中时按 ID 恢复编排器、模型客户端与工具。
+- 进程达到 `MAX_SESSIONS` 时按最近使用时间淘汰空闲会话，而不是直接拒绝；被淘汰会话仍可恢复。
+- 模型与工具调用日志持久化到 `session_logs`，重启后详情接口仍能返回调用次数、失败数与事件。
+- **验收**：清空内存会话后用同一 ID 继续作答；重启后 `/api/history/{id}` 仍返回 `metrics` 与 `logs`；
+  上限设为 1 时新建会话淘汰旧空闲会话而不是 503。
+
 ---
 
 ## 6. 外部接口需求
 
 ### 6.1 用户界面
 
-桌面浏览器访问 Streamlit 页面，无登录。顶部导航分为三个视图：「前台应用」「后台管理」
-「交互与规则说明」；前台按「录入页 → 面试进行页 → 复盘报告页」三个状态推进，
-后台为只读的数据概览、题库管理、系统配置与运行日志。
+桌面浏览器访问，无账号登录。线上提供两套等价界面：**Vue（Vercel 主站）** 与
+**Streamlit（Streamlit Cloud，同时挂载 FastAPI 后端）**。两套界面都分为三个视图：
+「前台应用」「后台管理」「交互与规则说明」；前台按「录入页 → 面试进行页 → 复盘报告页」
+三个状态推进，后台为数据概览、题库管理、系统配置与运行日志。Vue 通过同源重写调用
+`/api/*`，不直接跨域访问后端。配置访问口令后，前端需在请求头携带凭证。
 
 ### 6.2 软件接口
 
@@ -467,21 +557,20 @@
 | `export_report_pdf` | PDF 报告写入 workspace 沙箱 |
 | `get_current_time` | 当前时间 |
 
-#### 6.2.3 语音接口（预留，未实现）
+#### 6.2.3 语音接口
 
-```python
-class ASR(Protocol):
-    def transcribe(self, audio: bytes) -> str: ...
-
-class TTS(Protocol):
-    def synthesize(self, text: str) -> bytes: ...
-```
-
-面试引擎与界面只交换字符串，后续接入浏览器 Web Speech API 时无需改动编排层。
+- 识别：`POST /api/asr`，请求体为 16 kHz / 16 bit / 单声道 PCM（40 ms 一帧，1280 字节，
+  最长 60 秒）；服务端通过 WSS 调用讯飞语音听写（流式版），返回识别文本。
+- 朗读：浏览器 Web Speech API（TTS），不经过服务端。
+- 装配：`ASR` / `TTS` 仍是可替换的 Protocol；未配置凭证时装配 `NoopASR`，
+  接口返回 503，前端隐藏语音按钮。
+- **验收**：`python scripts/smoke_asr.py --file sample.pcm` 能返回文本；
+  已录完的音频不按实时速度回放，30 秒以内回答转写 ≤ 3 秒。
 
 ### 6.3 通信接口
 
-无长连接需求；每个用户操作触发一次请求—响应。
+客户端与服务端之间为普通 HTTP 请求—响应，无长连接；服务端在语音识别时会主动建立
+到讯飞语音听写服务的 WSS 连接，音频发送完毕后统一收取结果，连接不跨请求复用。
 
 ---
 
@@ -499,7 +588,17 @@ class TTS(Protocol):
 
 ### 7.2 动态数据
 
-全部保存在会话内存（`InterviewSession`），不落盘；仅导出的报告写入 `workspace/`。
+面试进行中的 `InterviewSession` 仍驻留进程内存以支撑低延迟作答，但可序列化部分会同时落库：
+
+| 存储 | 内容 | 配置缺失时 |
+| --- | --- | --- |
+| `interviews` | 摘要：岗位、行业、阶段、进度、总分、结论、起止时间 | 退回 `MemoryStore` |
+| `answers` | 逐题问答、评分、是否追问 | 同上 |
+| `session_states` | 完整会话状态（题单、轮次、报告数据），用于重启恢复 | 同上 |
+| `session_logs` | 模型/工具调用摘要与事件 | 同上 |
+
+存储后端为 Turso（libSQL over HTTPS，`POST /v2/pipeline`），首次写入自动建表。
+导出的 Markdown / PDF 仍写入 `workspace/` 沙箱。
 
 ### 7.3 数据字典
 
@@ -530,6 +629,14 @@ class TTS(Protocol):
 | `InterviewConfig.bank_questions_per_slot` | int | 每轮参考题数 | ≥ 0，默认 2 |
 | `IntentVerdict.valid` | bool | 输入是否为可评分回答 | 由规则判定 |
 | `Question.industry`（题库） | str | 题目的行业标签 | 必须在 `industries` 列表内 |
+| `interview.id` | UUID | 面试会话标识 | 全局唯一 |
+| `interview.phase` | str | 持久化阶段 | 与 `Phase` 枚举一致 |
+| `answer.slot_index` | int | 题目在计划中的下标 | ≥ 0 |
+| `answer.is_followup` | bool | 是否为追问 | — |
+| `answer.score` | JSON | 单题评分 | 0–5，含维度与依据 |
+| `session_state` | JSON | 可恢复的会话快照 | 不含 `prefetched` 等运行时字段 |
+| `session_log.summary` | JSON | 模型/工具调用计数与耗时 | — |
+| `access.token` | str | 访问口令（仅环境变量） | 不入库、不写日志、不回显 |
 
 ---
 
@@ -579,8 +686,13 @@ class TTS(Protocol):
 | 工具层 | 确定性工具与 MCP 客户端 | `agent/tools.py`、`agent/mcp_client.py` |
 | 工具服务 | 评分、题库、行业识别、报告渲染（Markdown/PDF）、沙箱 | `mcp_server/*.py` |
 | 界面层 | 三视图路由、录入 / 面试 / 报告 / 后台 / 规则页面、设计令牌与 HTML 组件 | `app.py`、`ui/shell.py`、`ui/front.py`、`ui/interview.py`、`ui/report.py`、`ui/admin.py`、`ui/rules.py`、`ui/theme.py`、`ui/components.py` |
-| 观测层 | 会话级模型 / 工具调用计数、耗时与失败标记（只读、透传） | `agent/telemetry.py` |
-| 测试层 | 单元、集成、界面端到端 | `tests/` |
+| 观测层 | 会话级模型 / 工具调用计数、耗时与失败标记（只读、透传，可落库） | `agent/telemetry.py` |
+| 接口层 | FastAPI 路由、会话管理、恢复、鉴权、限流、请求体上限 | `interview_api.py` |
+| 持久化层 | Turso / 内存 / 空实现三档存储，摘要、答案、状态与日志读写 | `agent/store.py`、`agent/persistence.py` |
+| 语音层 | 讯飞语音听写装配与推流、空实现降级 | `agent/asr_xfyun.py`、`agent/voice.py` |
+| 安全治理 | 访问口令、令牌桶限流 | `agent/config.py`、`agent/ratelimit.py` |
+| 前端层 | Vue 三视图、录音与朗读、后台历史与配置 | `frontend/src/` |
+| 测试层 | 单元、集成、界面端到端、浏览器冒烟 | `tests/` |
 | 文档层 | 需求、架构、演示脚本 | `docs/` |
 
 ---
@@ -604,6 +716,11 @@ class TTS(Protocol):
 | A10 | 点击下载 PDF | 得到 A4 中文 `.pdf` 文件，分数与页面一致 |
 | A11 | 点击「再面一次」 | 回到录入页 |
 | A12 | 故意使用错误 API Key 启动 | 显示中文鉴权错误，页面不崩溃 |
+| A13 | 点击「语音作答」录一段 10–20 秒回答 | 按钮显示计时，松手后 3 秒内识别文本回填回答框 |
+| A14 | 点击「朗读题目」 | 浏览器朗读当前题目，按钮切换为「停止朗读」 |
+| A15 | 作答两题后刷新或重启服务，用同一会话 ID 继续 | 题目、轮次与已答内容仍在，可继续作答 |
+| A16 | 打开后台「数据概览」并刷新历史 | 最近面试记录来自持久化存储，按开始时间倒序 |
+| A17 | 配置 `API_ACCESS_TOKEN` 后不带凭证请求 `/api/history` | 返回 401；带上 `X-API-Token` 后恢复 200 |
 
 ---
 
@@ -614,11 +731,15 @@ class TTS(Protocol):
 | 版本 | 内容 | 状态 |
 | --- | --- | --- |
 | V2.0 | 名企 / 岗位包级别的行业题库（当前为 9 个行业标签） | 持续扩充 |
-| V2.1 | 浏览器 Web Speech API 语音作答与朗读 | 待做 |
-| V2.2 | 面试历史与能力成长曲线（SQLite） | 待做 |
+| V2.1 | 语音作答与题目朗读 | **Beta 已实现**（讯飞语音听写 + 浏览器 TTS，F12） |
+| V2.2 | 面试历史与能力成长曲线 | 历史、详情、导出、删除已实现（Turso，F13）；成长曲线可视化待做 |
+| V2.3 | 后台历史分页 / 详情 / 统计图表 | 接口已就绪（F13/F14），Vue 界面待接入 |
+| V2.4 | 多用户账号体系与按用户隔离的数据归属 | 待做（当前为部署级单口令，N9） |
 
 > V1.2 中列为后续的「PDF 报告导出」与「题库扩充至 200 题、按行业定制」两项，
 > 已在本版实现（F9 扩充、F10 新增），题库当前 98 题。
+> V1.9 曾删除 Vue + FastAPI 并行界面；Beta 因线上部署与交互体验需要又恢复为 Vue 主站，
+> 两套界面共用同一套编排器与工具，见 §6.1。
 
 ### 10.2 与代码的对应关系
 
@@ -640,7 +761,7 @@ class TTS(Protocol):
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
 | N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
-| N4 | `tests/`（**212 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 86% |
+| N4 | `tests/`（**387 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 93% |
 | N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |
@@ -650,3 +771,10 @@ class TTS(Protocol):
 | BUG-01 | `mcp_server/document.py:sanitize_text` | `tests/unit/test_document.py` |
 | BUG-06 | `agent/text.py`、`agent/agents/report.py` | `tests/unit/test_text.py` |
 | BUG-07 | `agent/text.py:is_duplicate_question`、`agent/orchestrator.py:_ask_next_question`、`agent/prompts/` | `tests/unit/test_text.py`、`test_orchestrator.py` |
+| F12 | `agent/asr_xfyun.py`、`agent/voice.py`、`frontend/src/useRecorder.js`、`useSpeech.js` | `tests/unit/test_voice.py`、`tests/integration/test_interview_api.py` |
+| F13 | `agent/store.py`、`agent/persistence.py`、`interview_api.py`（`/api/history*`） | `tests/unit/test_store.py`、`tests/integration/test_interview_api.py` |
+| F14 | `interview_api.py`（`/api/stats`、`/api/config`、`/api/admin/config`）、`frontend/src/AdminView.vue` | `tests/integration/test_interview_api.py`、`tests/unit/test_store.py` |
+| N9 | `interview_api.py:require_api_access`、`agent/config.py:load_access_config` | `tests/integration/test_interview_api.py` |
+| N10 | `interview_api.py:enforce_request_size`、`agent/ratelimit.py` | `tests/unit/test_ratelimit.py`、`tests/integration/test_interview_api.py` |
+| N11 | `interview_api.py:restore_entry`、`agent/store.py`、`agent/telemetry.py` | `tests/unit/test_store.py`、`tests/integration/test_interview_api.py` |
+| Vue 前端 | `frontend/src/App.vue`、`InterviewView.vue`、`AdminView.vue`、`api.js` | `tests/browser/test_smoke.py`（`slow`） |
