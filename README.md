@@ -135,11 +135,17 @@ npm.cmd --prefix frontend run build
 | `XFYUN_ASR_LANGUAGE` | 识别语种，`zh_cn` 或 `en_us` | `zh_cn` |
 | `XFYUN_WS_PROXY` | 仅在需要走 HTTP 代理才能连外网时填写（如本地 `http://127.0.0.1:7897`） | 不填则直连 |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Turso / libSQL 连接信息（URL 用 `https://…`） | 未填则退回进程内存储 |
+| `API_ACCESS_TOKEN` | 访问口令，配置后所有 `/api/*`（`/api/questions` 除外）必须携带 `X-API-Token` 或 `Authorization: Bearer` | 不填则接口保持开放，仅适合本地或内网演示 |
 
 录音在浏览器端用 `OfflineAudioContext` 重采样成 16 kHz / 16 bit 单声道 PCM（1280 字节一帧，40 ms），
 服务端不依赖 ffmpeg。持久化走 Turso 的 HTTP pipeline（`POST /v2/pipeline`），只依赖 `requests`，
 不需要原生 `libsql` 扩展，也能跑在 Streamlit Community Cloud 上。
 前端可通过 `GET /api/config` 的 `voice` 与 `storage` 字段判断当前能力。
+
+若后端配置了 `API_ACCESS_TOKEN`，Vercel 构建时还需要设置同名口令的环境变量
+`VITE_SITE_GATE`（值必须与后端一致），前端会自动在请求头附带 `X-API-Token`。
+Vite 的 `VITE_*` 变量在构建时写入 bundle，因此这只是「部署级单口令」，
+适合演示防误访问，不能替代账号体系。公开演示如果不想配口令，保持两端都不设置即可。
 
 #### Vue 与 Python 的接口
 
@@ -163,6 +169,8 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 `/api/*` 转发到 Streamlit Cloud 上的 `/~/+/mockstar/api/*`。Streamlit Cloud 继续以
 `app.py` 为入口，通过应用 Secrets 读取模型密钥。更新后端后，可通过 Vercel 站点的
 `/api/config` 检查接口是否返回 JSON，随后从 Vue 页面验证面试流程。
+若后端启用了 `API_ACCESS_TOKEN`，在 Vercel 项目的 Environment Variables 中加一条
+`VITE_SITE_GATE` 并重新部署；否则前端拿不到配置，页面会提示访问口令缺失。
 
 ## 测试
 

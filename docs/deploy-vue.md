@@ -12,7 +12,7 @@
   └─ Streamlit 应用（Community Cloud，app.py）
        ├─ /                     三个视图的原生 Streamlit 界面
        └─ /mockstar/api/*       interview_api.create_app() 挂载的 FastAPI
-             ├─ 会话状态：进程内（1 小时 TTL）
+             ├─ 会话状态：进程内缓存，未命中时从持久化状态恢复
              ├─ 历史记录：Turso（外部，HTTPS）
              └─ 语音转写：讯飞语音听写（外部，WSS）
 ```
@@ -34,7 +34,12 @@
    ```
 
 4. 后端换了域名时只改这一处，然后重新部署前端。
-5. 前端不需要任何环境变量，密钥都在后端。
+5. 前端默认不需要环境变量，密钥都在后端；只有后端启用访问口令时才需要加一条
+   `VITE_SITE_GATE`（见 §3）。
+
+> 口令是**构建期**注入的：改完环境变量必须重新部署（或重新触发一次构建）才会生效。
+> `VITE_*` 会被写进静态 bundle，任何访问者都能看到，因此它只用于「部署级单口令」防误访问，
+> 不是真正的用户鉴权。
 
 冷启动：免费实例闲置会休眠，第一次 `/api/*` 请求可能等待 30–60 秒，页面会一直转圈；
 答辩或演示前先打开一次 Streamlit 首页预热。
@@ -59,7 +64,15 @@
    # 可选：持久化（Turso，URL 必须 https:// 前缀）
    TURSO_DATABASE_URL = "https://<db>-<org>.turso.io"
    TURSO_AUTH_TOKEN = "…"
+
+   # 可选：访问口令与限流（不配口令时接口开放，仅适合本地演示）
+   API_ACCESS_TOKEN = "…"
+   API_RATE_LIMIT_PER_MINUTE = "120"
+   API_RATE_LIMIT_BURST = "40"
    ```
+
+   配置 `API_ACCESS_TOKEN` 后，还要在 Vercel 项目里加一条同值的 `VITE_SITE_GATE`
+   并重新部署前端，否则浏览器拿不到 `/api/config`，页面会提示访问口令缺失。
 
 3. **改 Secrets 必须重启应用**才会生效。
 4. 未填语音或 Turso 时不会启动失败：`/api/config` 里 `voice.enabled=false`、`storage="none"`，
@@ -75,6 +88,10 @@
 | 点「语音作答」 | 浏览器请求麦克风，识别文本回填到回答框 |
 | 点「朗读题目」 | 浏览器 TTS 读题；无 TTS 的浏览器不显示该按钮 |
 | `GET /mockstar/api/asr`（GET 方法） | 405，说明路由存在且只接受 POST |
+| 浏览器 Network 检查任一 `/api/*` | 启用口令时请求头带 `X-API-Token` 且返回 200 |
+| 未带凭证直接请求 `/mockstar/api/history` | 配置口令后返回 401，`WWW-Authenticate: Bearer` |
+| 连续快速请求 `/mockstar/api/interviews/...` | 超过配额返回 429，并带 `Retry-After` |
+| 发送超过 12 MB 的 JSON | 返回 413，提示缩小简历或 JD |
 
 ## 5. 常见问题
 
@@ -83,4 +100,8 @@
 - **`/api/asr` 返回 422 且提示鉴权失败**：检查讯飞控制台里该应用是否开通「语音听写（流式版）」。
 - **历史为空但 Turso 已配置**：Secrets 改完没重启；或 `TURSO_DATABASE_URL` 还是 `libsql://` 前缀
   （代码会自动换成 `https://`，但推荐直接写 `https://`）。
+- **`/api/history` 返回 401**：后端启用了 `API_ACCESS_TOKEN`，但前端构建时没有注入
+  `VITE_SITE_GATE`，或两边的值不一致。改完 Vercel 环境变量后要重新部署。
+- **`/api/*` 返回 429**：触发按 IP 的令牌桶限流；等 `Retry-After` 秒再试，
+  或调大 `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_BURST`。
 - **跨域**：Vercel 的 `/api/*` 走同源重写，不会产生 CORS 问题；不要把前端直接指向后端域名。

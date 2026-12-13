@@ -1,3 +1,10 @@
+// 后端配置访问口令后会要求所有 /api/* 携带凭证。
+// 前端在构建时通过 VITE_SITE_GATE 注入同一个值（见 vite.config.js）；未配置时保持原样。
+function readGate() {
+  return __BUILD_GATE__ || ''
+}
+const gate = readGate().trim()
+
 class ApiError extends Error {
   constructor(message, status = 0) {
     super(message)
@@ -5,16 +12,27 @@ class ApiError extends Error {
   }
 }
 
+function withGate(options) {
+  if (!gate) return options
+  return {
+    ...options,
+    headers: { ...(options.headers ?? {}), 'X-API-Token': gate },
+  }
+}
+
 async function request(path, options = {}, responseType = 'json') {
   let response
   try {
-    response = await fetch(`/api${path}`, options)
+    response = await fetch(`/api${path}`, withGate(options))
   } catch {
     throw new ApiError('无法连接 Python 服务，请检查服务是否已启动。')
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new ApiError(data?.detail || '请求失败，请检查 Python 服务后重试。', response.status)
+    const fallback = response.status === 401
+      ? '访问口令无效或未配置：请让前端的 VITE_SITE_GATE 与后端的口令保持一致。'
+      : '请求失败，请检查 Python 服务后重试。'
+    throw new ApiError(data?.detail || fallback, response.status)
   }
   if (response.status === 204) return
   if (responseType === 'blob') return response.blob()

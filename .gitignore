@@ -8,6 +8,7 @@ venv/
 # ---- 环境变量（含密钥，禁止入库）----
 .env
 .streamlit/secrets.toml
+frontend/[.]env*
 
 # ---- 作业原始材料 ----
 作业要求.txt
