@@ -177,7 +177,7 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 ```bash
 pytest                  # 单元 + golden 集成测试，不调用真实模型
 pytest -m slow          # 需要真实 API Key / 浏览器的联调测试
-pytest --cov=agent --cov=mcp_server --cov=ui --cov=interview_api --cov-report=term-missing
+pytest --cov=agent --cov=mcp_server --cov=ui --cov=app --cov=interview_api --cov-report=term-missing
 python scripts/smoke_real_llm.py          # 真实模型冒烟：默认 dry-run，只检查配置与工具链
 python scripts/smoke_real_llm.py --run    # 真跑完整 6 题，会消耗 API 额度
 python scripts/smoke_asr.py               # 语音链路冒烟：校验签名并录入一段麦克风音频
@@ -195,23 +195,25 @@ pytest tests/browser -m slow
 用例会启动一个挂载 `frontend/dist` 的本地 uvicorn，使用脚本化假模型与内存存储，
 覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，全程不访问真实大模型。
 
-当前 **257 passed / 2 deselected**，语句覆盖率 **89%**（`agent` / `mcp_server` / `ui` /
-`interview_api.py`）。Beta 新增的 `agent/store.py` 与 `agent/asr_xfyun.py` 均有独立单元测试，
-网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
+当前 **387 passed / 2 deselected**，语句覆盖率 **93%**（3493 条语句，未覆盖 236 条；统计范围
+`agent` / `mcp_server` / `ui` / `interview_api.py`）。Beta 新增的 `agent/store.py` 与
+`agent/asr_xfyun.py` 均有独立单元测试，网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
-| `agent/orchestrator.py` | 93% | 状态机主路径与失败分支 |
-| `agent/telemetry.py` | 93% | 观测层：调用计数、耗时、失败标记与事件上限 |
+| `agent/orchestrator.py` | 94% | 状态机主路径与失败分支 |
+| `agent/telemetry.py` | 92% | 观测层：调用计数、耗时、失败标记与事件上限 |
+| `agent/store.py` | 99% | Turso pipeline、内存存储与历史聚合 |
+| `agent/asr_xfyun.py` | 98% | 讯飞签名、分帧与错误码映射 |
 | `mcp_server/pdf_report.py` | 95% | 含字体未内嵌时的回退分支 |
-| `mcp_server/toolkit.py` | 94% | 缺口匹配、抽题、评分聚合 |
-| `ui/` | 77–97% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
+| `mcp_server/toolkit.py` | 95% | 缺口匹配、抽题、评分聚合 |
+| `ui/` | 78–100% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
 | `ui/components.py` | 97% | 步骤条、统计卡、题卡、轮次卡等纯函数组件 |
 | `ui/interview.py` | 92% | 录入、作答、追问与已答题翻页 |
 | `ui/report.py` | 83% | 报告渲染、交叉拷问与导出文件名 |
-| `ui/admin.py` | 79% | 只读后台四个标签页；会话态概览分支未铺满 |
-| `mcp_server/interview_server.py` | 0% | 仅由 `tests/integration/test_mcp_server.py` 以子进程方式调用，`coverage` 不跨进程统计 |
-| `agent/voice.py` | 93% | 语音能力的装配入口：按配置在 `NoopASR` 与讯飞实现之间切换 |
+| `ui/admin.py` | 78% | 只读后台四个标签页；会话态概览分支未铺满 |
+| `mcp_server/interview_server.py` | 98% | 工具注册与调用；子进程专属分支不计入 |
+| `agent/voice.py` | 100% | 语音能力的装配入口：按配置在 `NoopASR` 与讯飞实现之间切换 |
 
 CI（`.github/workflows/ci.yml`）在每次 `push` 与 `pull_request` 到 `main` 时自动执行同一套命令，
 完整覆盖率报告作为 Actions 产物提供下载。
@@ -260,7 +262,7 @@ Turso 或讯飞不可用时会自动降级（无历史 / 无语音），面试�
 
 | 文档 | 内容 |
 | --- | --- |
-| [软件需求规格说明书](docs/requirements.md) | F1–F11 功能需求、N1–N8 非功能需求、验收标准与代码对应表 |
+| [软件需求规格说明书](docs/requirements.md) | F1–F14 功能需求、N1–N11 非功能需求、验收标准与代码对应表 |
 | [Alpha 冲刺复盘](docs/alpha冲刺总结.md) | 现状盘点、现存问题、落地方案、冲刺目标、计划 vs 实际、后半段增量与博客素材 |
 | [Beta Backlog](docs/backlog.md) | 冲刺中明确推迟的事项：持久化、性能、测试与仓库治理 |
 | [Beta 冲刺复盘](docs/beta冲刺复盘.md) | 语音延迟排查、持久化与浏览器测试的复盘，含博客叙事线、引用句与提交索引 |
