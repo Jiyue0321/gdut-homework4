@@ -14,7 +14,7 @@
 
 | 编号 | 事项 | 来源 | 说明 |
 | --- | --- | --- | --- |
-| B1 | 会话与轮次入库（V2.2） | 需求 §10.1、prototype-api §5.2 | ✅ Beta 已完成：`agent/store.py` 通过 Turso 的 HTTP pipeline 写入 `interviews` / `answers` 两张表，新增 `GET /api/history` |
+| B1 | 会话与轮次入库（V2.2） | 需求 §10.1、prototype-api §5.2 | ✅ Beta 已完成：`agent/store.py` 通过 Turso 的 HTTP pipeline 写入 `interviews` / `answers` / `session_states` / `session_logs`，新增 `GET /api/history`、详情、导出、删除与 `/api/stats` |
 | B2 | 题库写入与配置保存 | 复盘 §9.3 第 5 条 | 需要持久化 + 写权限。Streamlit Cloud 容器文件系统重启即重置，不能直接写 JSON / `.env` |
 | B3 | 题库 `difficulty` / `status` 字段 | prototype-api §5 | 题库页按难度与启用状态筛选；需要人工标注 98 道题 |
 | B4 | 面试历史与能力成长曲线 | 需求 §10.1 V2.2 | 依赖 B1；Beta 已提供历史列表、详情、导出、删除与统计接口，Vue 后台已接入最近列表，分页与成长曲线仍待前端接入 |

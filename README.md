@@ -17,9 +17,9 @@
 前台 3 页 + 后台 4 页的高保真交互原型，不接后端，用于展示下一版界面设计；
 打开方式、演示数据边界与答辩截图清单见 [prototype/README.md](prototype/README.md)。
 
-**只读后台**：顶部导航进入「后台管理」，可查看题库统计、系统配置与本次会话的
-模型/工具调用记录。数据全部来自真实系统，**不写任何内容**——跨会话统计需要持久化，见
-[原型后台接口约定](docs/prototype-api.md) §5.2。
+**后台管理**：顶部导航进入「后台管理」，可查看题库统计、系统配置、模型/工具调用记录，
+以及**跨会话的面试历史**（详情、导出、删除与聚合统计）。历史与调用日志写入 Turso，
+未配置存储时退回进程内数据，页面会标注当前存储状态。
 
 应届生和转行者缺的往往不是题库，而是**有人像真实面试官一样追问到底，并告诉你差在哪里**。
 本项目用多智能体协作复现真实面试：先读简历与岗位，找出能力缺口，再针对缺口定向出题、
@@ -41,11 +41,19 @@
 
 ## 架构
 
+Beta 的线上主站是 **Vue 3（`frontend/`，部署在 Vercel）**，后端统一由 **FastAPI（`interview_api.py`）**
+提供 `/api/*`；Streamlit（`app.py` + `ui/`）保留为兼容入口，同时作为 API 的部署宿主。
+
 ```
-Streamlit 界面（顶部三视图：前台 / 后台 / 规则）
-  ├─ ui/theme.py                    设计令牌 + 全局样式（唯一 CSS 出口）
-  ├─ ui/shell.py                    路由表、顶部导航、页脚
-  ├─ ui/front.py                    录入 → 面试 → 复盘的流程编排
+Vue 3 前端（frontend/，Vercel 主站）
+  ├─ src/InterviewView.vue          录入 → 面试 → 复盘；录音转写与题目朗读
+  ├─ src/AdminView.vue              题库 / 历史 / 系统配置 / 运行日志
+  └─ src/useRecorder.js             浏览器录音 → 16 kHz PCM → POST /api/asr
+        │  HTTPS  /api/*
+        ▼
+FastAPI（interview_api.py，挂载 frontend/dist；在 Streamlit 上额外挂到 /mockstar）
+  ├─ agent/store.py                 持久化：Turso / MemoryStore / NullStore
+  ├─ agent/asr_xfyun.py             讯飞语音听写（流式 WebSocket）
   └─ agent/orchestrator.py          确定性状态机：阶段流转、题量上限、评分聚合
        ├─ agent/agents/*            无状态智能体：简历分析 / 岗位分析 / 面试官 / 评估 / 报告
        ├─ agent/llm.py              结构化 JSON 输出（OpenAI 兼容接口）
@@ -54,21 +62,27 @@ Streamlit 界面（顶部三视图：前台 / 后台 / 规则）
                                                        └─ mcp_server/interview_server.py
                                                           确定性工具：缺口匹配、抽题、
                                                           评分聚合、报告渲染（MD/PDF）
+
+Streamlit 界面（app.py + ui/，兼容入口与后端宿主，顶部三视图：前台 / 后台 / 规则）
+  ├─ ui/theme.py                    设计令牌 + 全局样式（唯一 CSS 出口）
+  ├─ ui/shell.py                    路由表、顶部导航、页脚
+  └─ ui/front.py                    与 Vue 共用同一套编排器与工具
 ```
 
 设计取向：**智能体的自主性用在提问与追问，关键流程由代码保证可复现、可测试。**
 评分不交给模型自由发挥——大模型产出 rubric 与维度分，加权、裁剪、交叉合并全部由确定性代码完成。
+Vue 与 Streamlit 两套界面共用 `agent/` 与 `mcp_server/`，差异只在展示层。
 
 ## 目录
 
 | 目录 | 说明 |
 | --- | --- |
-| `app.py` | Streamlit 入口：只负责 `st.navigation` 路由与注入主题 |
-| `ui/` | 全部界面代码：`theme.py`（设计令牌 + CSS）、`shell.py`（导航）、`components.py`（HTML 组件）、`front.py` / `interview.py` / `report.py` / `admin.py` / `rules.py`（五个页面模块） |
-| `agent/` | 编排器、智能体、LLM 封装、确定性工具客户端、语音接口 |
+| `app.py` | Streamlit 入口（兼容界面与 API 部署宿主）：只负责 `st.navigation` 路由与注入主题 |
+| `ui/` | Streamlit 界面代码：`theme.py`（设计令牌 + CSS）、`shell.py`（导航）、`components.py`（HTML 组件）、`front.py` / `interview.py` / `report.py` / `admin.py` / `rules.py`（五个页面模块） |
+| `agent/` | 编排器、智能体、LLM 封装、确定性工具客户端、持久化（`store.py`）与语音接口 |
 | `mcp_server/` | MCP 工具服务、评分函数、题库、路径沙箱 |
 | `prototype/` | 高保真界面原型，单文件静态页，见 [prototype/README.md](prototype/README.md) |
-| `frontend/` | 按原型实现的 Vue 3 界面 |
+| `frontend/` | Vue 3 主站（Vercel 部署），含前台面试与后台管理 |
 | `interview_api.py` | Vue 的 FastAPI 服务，复用原有面试编排器、模型客户端和工具 |
 | `tests/` | 单元测试与 golden 集成测试 |
 | `scripts/` | 真实模型冒烟脚本 `smoke_real_llm.py`（默认 dry-run） |
@@ -93,7 +107,9 @@ streamlit run app.py
 浏览器打开 <http://localhost:8501>。模型接口为 OpenAI 兼容协议，默认 DeepSeek，
 可通过 `OPENAI_BASE_URL` / `OPENAI_MODEL` 切换到通义千问、智谱 GLM。
 
-### 界面说明
+### Streamlit 版界面（兼容入口与后端宿主）
+
+线上主站是 Vue（见下一节），Streamlit 版保留同一套功能，也用于本地零构建调试与托管 `/mockstar/api/*`。
 
 | 视图 | 地址 | 内容 |
 | --- | --- | --- |
@@ -122,7 +138,7 @@ npm.cmd --prefix frontend run build
 
 开发 Vue 时，可以保持 Python 服务运行，在另一个终端从项目根目录执行 `npm.cmd --prefix frontend run dev`，然后访问 <http://127.0.0.1:5173>。Vite 将 `/api` 请求转发到 8000 端口。接口文档在 <http://127.0.0.1:8000/docs>。
 
-会话保存在 Python 进程内，当前标签页刷新可继续。结束会话、重启服务或空闲超过一小时后，需要重新开始面试。Python 服务使用单个进程保存会话。
+会话在内存中保存，同时把可序列化状态写入持久化层：当前标签页刷新、进程重启或空闲超过一小时后，只要存储可用，`GET /api/interviews/{id}` 会重建编排器继续作答；未配置 Turso 时退回内存会话，重启后需重新开始。
 
 #### Beta 新增的可选配置
 
@@ -136,6 +152,7 @@ npm.cmd --prefix frontend run build
 | `XFYUN_WS_PROXY` | 仅在需要走 HTTP 代理才能连外网时填写（如本地 `http://127.0.0.1:7897`） | 不填则直连 |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Turso / libSQL 连接信息（URL 用 `https://…`） | 未填则退回进程内存储 |
 | `API_ACCESS_TOKEN` | 访问口令，配置后所有 `/api/*`（`/api/questions` 除外）必须携带 `X-API-Token` 或 `Authorization: Bearer` | 不填则接口保持开放，仅适合本地或内网演示 |
+| `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_BURST` | 按来源 IP 的令牌桶限流（每分钟次数 / 突发上限） | 默认 `120` / `40`，设为 `<=0` 关闭 |
 
 录音在浏览器端用 `OfflineAudioContext` 重采样成 16 kHz / 16 bit 单声道 PCM（1280 字节一帧，40 ms），
 服务端不依赖 ffmpeg。持久化走 Turso 的 HTTP pipeline（`POST /v2/pipeline`），只依赖 `requests`，
@@ -151,15 +168,19 @@ Vite 的 `VITE_*` 变量在构建时写入 bundle，因此这只是「部署级�
 
 | 操作 | API | Python 服务负责 |
 | --- | --- | --- |
-| 读取配置与题库 | `GET /api/config` 和 `GET /api/questions` | 返回有效的配置、行业及项目题库 |
+| 读取配置与题库 | `GET /api/config` 和 `GET /api/questions` | 返回前台渲染所需的配置、行业及项目题库（Prompt 等内部资产不在此接口） |
+| 后台内部配置 | `GET /api/admin/config` | 返回 Prompt 模板与行业关键词，受访问口令保护 |
 | 导入文件 | `POST /api/documents/extract?filename=…` | 解析 PDF、TXT 和 Markdown，返回可编辑文字 |
-| 开始与恢复 | `PUT` 和 `GET /api/interviews/{id}` | 分析简历与 JD，返回当前题目、评分标准和进度 |
+| 开始与恢复 | `PUT` 和 `GET /api/interviews/{id}` | 分析简历与 JD，返回当前题目、评分标准和进度；内存未命中时从持久化状态恢复 |
 | 提交回答 | `POST /api/interviews/{id}/answers` | 验证作答，评分、追问、推进面试并生成报告 |
 | 重试 | `POST /api/interviews/{id}/retry` | 从失败的出题、交叉拷问或复盘阶段继续 |
 | 下载 | `GET /api/interviews/{id}/report/{format}` | 从同一份报告数据渲染 Markdown 或 PDF |
 | 结束面试 | `DELETE /api/interviews/{id}` | 清理会话及预取资源 |
 | 语音转写 | `POST /api/asr` | 接收 16 kHz / 16 bit 单声道 PCM，调用讯飞语音听写返回文本 |
-| 面试历史 | `GET /api/history?limit=20` | 读取持久化层中的面试记录（最近在前） |
+| 面试历史 | `GET /api/history?limit=&offset=&industry=&phase=` | 分页与筛选读取持久化面试记录，响应含 `total` |
+| 历史详情 | `GET /api/history/{id}` | 返回单场摘要、逐题问答与模型/工具调用统计 |
+| 历史导出 / 删除 | `GET /api/history/{id}/report/{format}`、`DELETE /api/history/{id}` | 不依赖内存会话导出报告；删除摘要、答案、状态与日志 |
+| 聚合统计 | `GET /api/stats?days=7` | 总数、完成率、平均分、阶段分布与按天趋势 |
 
 Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试需要带最新的 `revision`，服务端发现进度已更新时返回 `409`，读取最新会话后即可继续。
 
@@ -220,7 +241,10 @@ CI（`.github/workflows/ci.yml`）在每次 `push` 与 `pull_request` 到 `main`
 
 ## 部署
 
-线上实例：<https://interview-agent-test.streamlit.app>（Streamlit Community Cloud，从本仓库直接部署）
+线上实例：
+
+- **Vue 主站（Vercel）**：<https://gdut-homework4.vercel.app/>，通过 `frontend/vercel.json` 把 `/api/*` 重写到 Streamlit 的 `/~/+/mockstar/api/*`；
+- **Streamlit（Community Cloud）**：<https://interview-agent-test.streamlit.app>，既是兼容界面，也是 API 的部署宿主。
 
 Streamlit Cloud 直接从 GitHub 部署。密钥写在应用的 Secrets 中：
 
