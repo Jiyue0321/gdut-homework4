@@ -16,6 +16,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from uuid import uuid4
 
 import pytest
 
@@ -149,6 +150,21 @@ def test_three_views_and_full_interview(app_server, chromium):
     expect(page.locator('[aria-label="面试复盘报告"]')).to_be_visible()
     expect(page.get_by_text("逐题复盘")).to_be_visible()
 
+    # 3.1 用持久化接口读取本场详情，当前面试不得从后台直接删除。
+    nav.get_by_role("link", name="后台管理").click()
+    expect(page.get_by_text("100.0%", exact=True)).to_be_visible()
+    page.get_by_role("button", name="详情", exact=True).click()
+    detail = page.get_by_role("dialog")
+    expect(detail.get_by_text(ANSWER, exact=True).first).to_be_visible()
+    expect(detail.get_by_role("button", name="删除记录")).to_have_count(0)
+    for label, suffix in (("下载 Markdown", ".md"), ("下载 PDF", ".pdf")):
+        with page.expect_download() as out:
+            detail.get_by_role("button", name=label).click()
+        assert out.value.suggested_filename.endswith(suffix)
+        assert out.value.path().stat().st_size > 0
+    detail.get_by_role("button", name="关闭").click()
+    nav.get_by_role("link", name="前台应用").click()
+
     # 4. 「再面一次」回到录入页，验证会话清理与表单复位。
     with page.expect_response(
         lambda response: response.request.method == "DELETE"
@@ -160,4 +176,67 @@ def test_three_views_and_full_interview(app_server, chromium):
     expect(page.get_by_role("button", name="开始面试")).to_be_visible()
     expect(page.locator("#resume")).to_have_value("")
 
+    nav.get_by_role("link", name="后台管理").click()
+    page.get_by_role("button", name="详情", exact=True).click()
+    expect(detail.get_by_role("button", name="下载 PDF")).to_have_count(0)
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    detail.get_by_role("button", name="删除记录").click()
+    expect(detail).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    detail.get_by_role("button", name="删除记录").click()
+    expect(page.get_by_text("暂无符合条件的面试记录。")).to_be_visible()
+    page.close()
+
+
+@pytest.mark.slow
+def test_history_filters_and_gate(app_server, chromium, local_store, monkeypatch):
+    from playwright.sync_api import expect
+    from agent.store import InterviewRecord
+
+    for i in range(9):
+        local_store.save_interview(InterviewRecord(
+            id=str(uuid4()), role=f"岗位{i}", phase="done" if i == 0 else "interview",
+        ))
+    page = chromium.new_page(viewport={"width": 390, "height": 844})
+    page.goto(f"{app_server}/?view=admin")
+    expect(page.get_by_text("共 9 场 · 第 1 / 2 页")).to_be_visible()
+    expect(page.get_by_role("button", name="详情", exact=True)).to_have_count(0)
+    page.get_by_role("button", name="下一页").click()
+    expect(page.get_by_text("共 9 场 · 第 2 / 2 页")).to_be_visible()
+    page.get_by_label("历史阶段").select_option("done")
+    expect(page.get_by_text("共 1 场 · 第 1 / 1 页")).to_be_visible()
+    expect(page.get_by_text("岗位0", exact=True)).to_be_visible()
+
+    monkeypatch.setenv("API_ACCESS_TOKEN", "test-access")
+    page.reload()
+    page.get_by_label("请输入有效的服务访问口令。").fill("test-access")
+    page.get_by_role("button", name="重新连接").click()
+    expect(page.get_by_role("button", name="详情", exact=True)).to_have_count(8)
+    page.get_by_role("button", name="系统配置").click()
+    page.get_by_text("查看 Prompt 模板").click()
+    expect(page.locator("#prompt-template option").first).to_be_attached()
+    page.close()
+
+
+@pytest.mark.slow
+def test_reconnect_from_sleep_and_throttling(app_server, chromium):
+    from playwright.sync_api import expect
+
+    page = chromium.new_page()
+    background_requests = []
+    page.on("request", lambda req: background_requests.append(req.url))
+    page.route("**/api/config", lambda route: route.fulfill(status=400, body=""), times=1)
+    page.goto(app_server)
+    expect(page.get_by_role("link", name="打开后端页面")).to_be_visible()
+    page.route("**/api/config", lambda route: route.fulfill(
+        status=429, headers={"Retry-After": "15"}, body="",
+    ), times=1)
+    page.get_by_role("button", name="重新连接").click()
+    expect(page.get_by_text("请求过于频繁，请在 15 秒后重试。")).to_be_visible()
+    page.get_by_role("button", name="重新连接").click()
+    page.get_by_role("button", name="填入示例简历").click()
+    page.get_by_role("button", name="填入示例 JD").click()
+    expect(page.get_by_role("button", name="开始面试")).to_be_enabled()
+    for path in ("/api/history", "/api/stats", "/api/admin/config"):
+        assert not any(path in url for url in background_requests)
     page.close()

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import deployment from '../vercel.json'
 import InterviewView from './InterviewView.vue'
 import AdminView from './AdminView.vue'
 import RulesView from './RulesView.vue'
-import { api } from './api.js'
+import { api, setGate } from './api.js'
 import { useInterview } from './useInterview.js'
 
 const navigation = [
@@ -25,7 +26,11 @@ const view = ref(getView())
 const sampleOnLoad = search().get('demo') === '1'
 const config = ref(null)
 const bank = ref({ questions: [], industries: [] })
-const connectionError = ref('')
+const connectionError = ref(null)
+const needsGate = ref(false)
+const passcode = ref('')
+const backend = deployment.rewrites.find(rule => rule.source === '/api/:path*')?.destination
+const wakeUrl = import.meta.env.PROD && backend?.startsWith('https://') ? new URL(backend).origin : ''
 const loading = ref(false)
 const { session, id, busy, error, refresh, start, answer, retry, end } = useInterview()
 
@@ -41,7 +46,7 @@ function navigate(item) {
   if (view.value === item.id) return
   history.pushState(null, '', item.href)
   view.value = item.id
-  if (item.id === 'admin') refresh()
+  if (item.id === 'admin' && config.value) refresh()
   window.scrollTo(0, 0)
 }
 
@@ -52,14 +57,17 @@ function restoreView() {
 async function connect() {
   if (loading.value) return
   loading.value = true
-  connectionError.value = ''
+  connectionError.value = null
+  if (needsGate.value) setGate(passcode.value)
   try {
     const [settings, questions] = await Promise.all([api.config(), api.bank()])
     config.value = settings
     bank.value = questions
+    passcode.value = ''
     await refresh()
   } catch (failure) {
-    connectionError.value = failure.message
+    if (failure.status === 401) needsGate.value = true
+    connectionError.value = failure
   } finally {
     loading.value = false
   }
@@ -85,17 +93,32 @@ onUnmounted(() => window.removeEventListener('popstate', restoreView))
     </nav>
   </header>
   <main class="wrap">
-    <div v-if="connectionError && view !== 'rules'" class="card row" role="alert">
-      <span>{{ connectionError }}</span>
-      <button class="btn line sm" :disabled="loading" @click="connect">重新连接</button>
-    </div>
+    <form v-if="connectionError && view !== 'rules'" class="card row" @submit.prevent="connect">
+      <template v-if="needsGate">
+        <label for="passcode" role="alert">{{ connectionError.message }}</label>
+        <input id="passcode" v-model="passcode" type="password" autocomplete="off" required />
+      </template>
+      <template v-else-if="wakeUrl && [400, 502, 503, 504].includes(connectionError.status)">
+        <span role="alert">面试服务暂时不可用，可能正在休眠。请打开后端页面，按提示唤醒后回来重连。</span>
+        <a class="btn ghost sm" :href="wakeUrl" target="_blank" rel="noopener noreferrer">打开后端页面</a>
+      </template>
+      <span v-else role="alert">{{ connectionError.message }}</span>
+      <button class="btn line sm" :disabled="loading">重新连接</button>
+    </form>
+    <p v-if="session?.storage_warning && view !== 'rules'" class="alert" role="status">{{ session.storage_warning }}</p>
     <InterviewView v-show="view === 'front'" :sample-on-load="sampleOnLoad" :industries="bank.industries"
       :config="config" :session="session" :interview-id="id" :busy="busy || (loading ? '正在连接 Python 服务…' : '')"
       :error="error?.message" :can-refresh="Boolean(id && [0, 404, 409].includes(error?.status))"
       @start="start" @answer="answer" @retry="retry" @reset="end" @refresh="refresh" />
-    <AdminView v-show="view === 'admin'" :config="config" :bank="bank" :session="session"
+    <AdminView v-if="view === 'admin' && config" :config="config" :bank="bank" :session="session"
+      :interview-id="id" :unlocked="needsGate"
       :busy="Boolean(busy || loading)" :error="error?.message" @refresh="refresh" />
+    <p v-if="view === 'admin' && loading && !config" class="card status-message" role="status">正在连接面试服务…</p>
     <RulesView v-if="view === 'rules'" />
     <footer class="foot">有备而来队 · 面面俱到</footer>
   </main>
 </template>
+
+<style scoped>
+#passcode { width: min(100%, 240px); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; }
+</style>

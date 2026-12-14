@@ -156,6 +156,7 @@ watch(step, (current, previous) => {
             {{ ready ? '信息已就绪，可以开始面试' : '填写简历和 JD 后即可开始面试' }}
           </strong>
           <div class="hint">单个文件最多 10 MB。开始后，简历、JD 和作答会用于模型分析。</div>
+          <div v-if="config?.storage === 'turso'" class="hint">面试记录和作答会保存到共享后台。公开演示请使用示例资料，勿填写敏感信息。</div>
         </div>
         <span class="spacer"></span>
         <button class="btn primary" :disabled="!ready || !config?.configured || Boolean(busy || loadingFile)" type="submit">开始面试</button>

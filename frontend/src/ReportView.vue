@@ -151,6 +151,7 @@ async function fetchReport(format, showPreview = false) {
         <span class="spacer"></span>
         <button class="btn line" :disabled="busy || Boolean(exportBusy)" @click="emit('reset')">再面一次</button>
       </div>
+      <p class="hint">「再面一次」会结束当前会话并清除报告数据，需要保留报告请先下载。</p>
       <p v-if="exportError" class="alert" role="alert">{{ exportError }}</p>
       <pre v-if="preview" class="multiline markdown-preview">{{ preview }}</pre>
     </div>

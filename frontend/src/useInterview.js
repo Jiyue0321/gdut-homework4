@@ -3,6 +3,11 @@ import { api } from './api.js'
 
 const storageKey = 'mockstar.interview'
 
+// 仅记住本标签页已结束的面试编号，供历史页面显示操作入口。
+export function endedHere(id) {
+  return sessionStorage.getItem(`mockstar.ended.${id}`) === '1'
+}
+
 export function useInterview() {
   const session = shallowRef(null)
   const id = ref(sessionStorage.getItem(storageKey))
@@ -69,6 +74,7 @@ export function useInterview() {
       } catch (failure) {
         if (failure.status !== 404) throw failure
       }
+      if (session.value) sessionStorage.setItem(`mockstar.ended.${id.value}`, '1')
       session.value = null
       setId(null)
     })

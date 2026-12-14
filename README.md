@@ -159,10 +159,11 @@ npm.cmd --prefix frontend run build
 不需要原生 `libsql` 扩展，也能跑在 Streamlit Community Cloud 上。
 前端可通过 `GET /api/config` 的 `voice` 与 `storage` 字段判断当前能力。
 
-若后端配置了 `API_ACCESS_TOKEN`，Vercel 构建时还需要设置同名口令的环境变量
-`VITE_SITE_GATE`（值必须与后端一致），前端会自动在请求头附带 `X-API-Token`。
-Vite 的 `VITE_*` 变量在构建时写入 bundle，因此这只是「部署级单口令」，
-适合演示防误访问，不能替代账号体系。公开演示如果不想配口令，保持两端都不设置即可。
+若后端配置了 `API_ACCESS_TOKEN`，页面收到 401 后会提示输入服务口令，并通过
+`X-API-Token` 发送。手动输入的口令只保留在当前页面内存中，刷新后需重新输入。
+兼容演示用的 `VITE_SITE_GATE` 会写进公开构建文件，切勿用它保存私密口令。
+公开页面只为本标签页的面试显示详情、导出和删除入口。该限制只影响界面，
+未配置后端口令时，访问者仍能直接读写历史接口。请勿在公开演示中录入敏感信息。
 
 #### Vue 与 Python 的接口
 
@@ -190,8 +191,8 @@ Vue 在当前标签页的会话存储中保留会话 ID。提交作答和重试�
 `/api/*` 转发到 Streamlit Cloud 上的 `/~/+/mockstar/api/*`。Streamlit Cloud 继续以
 `app.py` 为入口，通过应用 Secrets 读取模型密钥。更新后端后，可通过 Vercel 站点的
 `/api/config` 检查接口是否返回 JSON，随后从 Vue 页面验证面试流程。
-若后端启用了 `API_ACCESS_TOKEN`，在 Vercel 项目的 Environment Variables 中加一条
-`VITE_SITE_GATE` 并重新部署；否则前端拿不到配置，页面会提示访问口令缺失。
+若后端启用了 `API_ACCESS_TOKEN`，请在页面提示时输入口令。遇到 Streamlit 休眠时，
+点击「打开后端页面」唤醒应用，待面试界面加载后回到 Vue 页面点击「重新连接」。
 
 ## 测试
 

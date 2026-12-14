@@ -1,9 +1,11 @@
 // 后端配置访问口令后会要求所有 /api/* 携带凭证。
 // 前端在构建时通过 VITE_SITE_GATE 注入同一个值（见 vite.config.js）；未配置时保持原样。
-function readGate() {
-  return __BUILD_GATE__ || ''
+let gate = (__BUILD_GATE__ || '').trim()
+
+// 手动输入的口令仅在本次页面内存中使用。
+export function setGate(value) {
+  gate = value.trim()
 }
-const gate = readGate().trim()
 
 class ApiError extends Error {
   constructor(message, status = 0) {
@@ -29,14 +31,17 @@ async function request(path, options = {}, responseType = 'json') {
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    const fallback = response.status === 401
-      ? '访问口令无效或未配置：请让前端的 VITE_SITE_GATE 与后端的口令保持一致。'
-      : '请求失败，请检查 Python 服务后重试。'
-    throw new ApiError(data?.detail || fallback, response.status)
+    if (response.status === 401) throw new ApiError('请输入有效的服务访问口令。', 401)
+    const wait = Number(response.headers.get('Retry-After'))
+    if (response.status === 429 && wait > 0) {
+      throw new ApiError(`请求过于频繁，请在 ${wait} 秒后重试。`, 429)
+    }
+    throw new ApiError(data?.detail || '请求失败，请检查 Python 服务后重试。', response.status)
   }
   if (response.status === 204) return
-  if (responseType === 'blob') return response.blob()
-  if (!response.headers.get('content-type')?.includes('application/json')) {
+  const type = response.headers.get('content-type') || ''
+  if (responseType === 'blob' && !type.includes('text/html')) return response.blob()
+  if (!type.includes('application/json')) {
     throw new ApiError('未收到 Python API 响应，请检查前端代理配置。')
   }
   return response.json()
@@ -50,7 +55,16 @@ export const api = {
   config: () => request('/config'),
   adminConfig: () => request('/admin/config'),
   bank: () => request('/questions'),
-  history: (limit = 20) => request(`/history?limit=${limit}`),
+  history: ({ limit = 20, offset = 0, industry, phase } = {}) => {
+    const query = new URLSearchParams({ limit, offset })
+    if (industry) query.set('industry', industry)
+    if (phase) query.set('phase', phase)
+    return request(`/history?${query}`)
+  },
+  stats: () => request('/stats?days=7'),
+  historyDetail: id => request(`/history/${encodeURIComponent(id)}`),
+  historyReport: (id, format) => request(`/history/${encodeURIComponent(id)}/report/${format}`, {}, 'blob'),
+  deleteHistory: id => request(`/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   asr: audio => request('/asr', {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: audio,
   }),
