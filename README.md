@@ -218,7 +218,7 @@ pytest tests/browser -m slow
 覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，以及历史统计/筛选/分页、
 存储降级与构建期口令，全程不访问真实大模型。
 
-当前 **387 passed / 9 deselected**（8 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **93%**（3493 条语句，未覆盖 236 条；统计范围
+当前 **387 passed / 11 deselected**（10 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **93%**（3493 条语句，未覆盖 236 条；统计范围
 `agent` / `mcp_server` / `ui` / `interview_api.py`）。Beta 新增的 `agent/store.py` 与
 `agent/asr_xfyun.py` 均有独立单元测试，网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
@@ -238,8 +238,9 @@ pytest tests/browser -m slow
 | `mcp_server/interview_server.py` | 98% | 工具注册与调用；子进程专属分支不计入 |
 | `agent/voice.py` | 100% | 语音能力的装配入口：按配置在 `NoopASR` 与讯飞实现之间切换 |
 
-CI（`.github/workflows/ci.yml`）在每次 `push` 与 `pull_request` 到 `main` 时自动执行同一套命令，
-完整覆盖率报告作为 Actions 产物提供下载。
+CI（`.github/workflows/ci.yml`）分两个 job：`pytest` 在每次 `push` 与 `pull_request` 到 `main`
+时执行默认用例并上传覆盖率报告；`browser` 在推送到 `main` 或手动触发时先构建前端、安装 Chromium，
+再跑 10 条 Playwright 用例。
 
 ## 部署
 

@@ -71,3 +71,45 @@ jobs:
             tail -40 reports/pytest.log || echo "无日志"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  browser:
+    name: playwright (py3.13)
+    # 浏览器用例要装 Node、构建前端、下载 Chromium，耗时远高于单元测试；
+    # 只在推送到 main 和手动触发时执行，不让每个 PR 都等它。
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-browser.txt
+
+      - name: Build frontend
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run browser tests
+        env:
+          USE_MCP: "false"
+        run: pytest tests/browser -m slow -v

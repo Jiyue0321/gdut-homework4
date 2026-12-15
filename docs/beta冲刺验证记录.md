@@ -51,10 +51,12 @@ pytest tests/browser -m slow
 | 分页回退 | 删除末页唯一记录后自动回到上一页，统计同步刷新 |
 | 存储降级与告警 | `storage=none` 隐藏历史面板；写入失败提示不影响面试继续 |
 | 构建期口令 | 注入 `VITE_SITE_GATE` 后可直接查看全部历史详情 |
+| 文件导入 | TXT/Markdown 导入回填，不支持的扩展名提示且不清空内容 |
+| 后台标签与深链 | `?tab=a4` 直达日志；题库筛选/分页/导出；前进后退恢复视图 |
 
 用例用后台线程启动 uvicorn，挂载真实 `frontend/dist`，模型与存储分别替换为
-`tests/fakes.FakeLLM` 和 `MemoryStore`；标记 `slow`，默认 CI 不执行。当前共 **8 条**，
-`pytest tests/browser -m slow` → **8 passed**。
+`tests/fakes.FakeLLM` 和 `MemoryStore`；标记 `slow`，默认 CI 不执行。当前共 **10 条**，
+`pytest tests/browser -m slow` → **10 passed**。
 
 ## 2. 持久化验证（Turso）
 
@@ -105,7 +107,7 @@ TURSO_AUTH_TOKEN=<REDACTED:credential>
 
 按 `docs/测试截图/README.md` 的命名规范存放，Beta 需要新增：
 
-1. `beta-pytest.png`：`pytest` 末行 `387 passed, 9 deselected` 与覆盖率表
+1. `beta-pytest.png`：`pytest` 末行 `387 passed, 11 deselected` 与覆盖率表
 2. `beta-store.png`：`/api/history` 返回真实记录的截图
 3. `beta-voice-record.png`：录音中按钮显示计时
 4. `beta-voice-result.png`：识别文本已回填到回答框

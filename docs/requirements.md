@@ -88,6 +88,7 @@
 | 14 | 2026-12-01 | V1.9.1 | 已答题由堆叠改为单题翻页（上一题 / 下一题，默认最新）；导出文件名改为「面面俱到_岗位_复盘报告_日期」；用例 212 条 | 苏炜康 |
 | 15 | 2026-12-08 | V1.10 | Beta 功能冲刺：Vue + FastAPI 恢复为线上主站（V1.9「删除 Vue 并行界面」作废）；接入讯飞语音听写与题目朗读（F12）；Turso 持久化与历史接口（F13）；新增 Playwright 浏览器冒烟；用例 257 条、覆盖率 89% | 苏炜康 |
 | 16 | 2026-12-13 | V2.0 | Beta 收口：补齐会话恢复与日志落库、批量写入、历史分页/详情/导出/删除、聚合统计（F13/F14）；新增访问口令、限流与请求体上限（N9/N10）；`/api/config` 收敛内部配置；用例 387 条、覆盖率 93%；重构模块与代码对应关系（§8.3、§10.2） | 苏炜康 |
+| 17 | 2026-12-15 | V2.1 | 修复构建期口令（`VITE_SITE_GATE`）下历史详情被误判为「公开模式」的问题；浏览器用例扩至 10 条（历史统计/筛选/分页、存储降级、构建期口令、文件导入、后台标签与前进后退）；文档同步为 11 条 `slow` 默认跳过 | 苏炜康 |
 
 ---
 
@@ -445,7 +446,7 @@
 
 - 单元测试覆盖评分聚合、题库抽题与行业识别、工具函数、状态机、提示构建、语音分帧与存储 pipeline；
 - 集成测试用脚本化假模型跑完整面试，并使用 golden 快照校验报告格式；
-- 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有 8 条 Playwright 浏览器用例（`slow`，默认跳过）。
+- 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有 10 条 Playwright 浏览器用例（`slow`，默认跳过）。
 - **验收**：`pytest` 全绿，`slow` 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
   （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **93%**（387 条默认用例，3493 条语句，未覆盖 236 条）。
@@ -733,7 +734,7 @@
 | V2.0 | 名企 / 岗位包级别的行业题库（当前为 9 个行业标签） | 持续扩充 |
 | V2.1 | 语音作答与题目朗读 | **Beta 已实现**（讯飞语音听写 + 浏览器 TTS，F12） |
 | V2.2 | 面试历史与能力成长曲线 | 历史、详情、导出、删除已实现（Turso，F13）；成长曲线可视化待做 |
-| V2.3 | 后台历史分页 / 详情 / 统计图表 | 接口已就绪（F13/F14），Vue 界面待接入 |
+| V2.3 | 后台历史分页 / 详情 / 统计图表 | 接口已就绪（F13/F14），Vue 后台已接入分页、详情、统计卡、7 天趋势与行业/阶段筛选；能力成长曲线待做 |
 | V2.4 | 多用户账号体系与按用户隔离的数据归属 | 待做（当前为部署级单口令，N9） |
 
 > V1.2 中列为后续的「PDF 报告导出」与「题库扩充至 200 题、按行业定制」两项，
@@ -761,7 +762,7 @@
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
 | N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
-| N4 | `tests/`（**387 个默认用例 + 9 条 `slow`**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 93% |
+| N4 | `tests/`（**387 个默认用例 + 11 条 `slow`**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 93% |
 | N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |
