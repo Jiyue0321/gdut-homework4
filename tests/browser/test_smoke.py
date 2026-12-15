@@ -439,6 +439,94 @@ def test_storage_warning_banner(app_server_factory, chromium, local_store, monke
 
 
 @pytest.mark.slow
+def test_document_import_for_resume_and_jd(app_server, chromium):
+    from playwright.sync_api import expect
+
+    page = chromium.new_page()
+    page.goto(app_server)
+    file_inputs = page.locator('input[type="file"]')
+    expect(file_inputs).to_have_count(2)
+
+    # 1. TXT 简历导入成功：回填正文并显示文件名。
+    file_inputs.first.set_input_files({
+        "name": "resume.txt",
+        "mimeType": "text/plain",
+        "buffer": "张三，后端开发，三年订单系统经验。".encode("utf-8"),
+    })
+    expect(page.locator("#resume")).to_have_value("张三，后端开发，三年订单系统经验。")
+    expect(page.get_by_text("已导入 resume.txt")).to_be_visible()
+
+    # 2. 不支持的扩展名：后端 422，前端就地提示且不清空已填内容。
+    file_inputs.nth(1).set_input_files({
+        "name": "jd.docx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "buffer": b"not-a-real-docx",
+    })
+    expect(page.get_by_role("alert")).to_have_text("仅支持 PDF、TXT 和 Markdown 文件")
+    expect(page.locator("#jd")).to_have_value("")
+
+    # 3. Markdown JD 导入成功后，开始面试按钮可点击。
+    file_inputs.nth(1).set_input_files({
+        "name": "jd.md",
+        "mimeType": "text/markdown",
+        "buffer": "# 岗位\n负责订单服务开发。".encode("utf-8"),
+    })
+    expect(page.locator("#jd")).to_have_value("# 岗位\n负责订单服务开发。")
+    expect(page.get_by_text("已导入 jd.md")).to_be_visible()
+    expect(page.get_by_role("alert")).to_have_count(0)
+    expect(page.get_by_role("button", name="开始面试")).to_be_enabled()
+    page.close()
+
+
+@pytest.mark.slow
+def test_admin_tabs_filters_and_deep_link(app_server, chromium):
+    from playwright.sync_api import expect
+
+    # 1. 深链直接打开运行日志标签。
+    page = chromium.new_page()
+    page.goto(f"{app_server}/?view=admin&tab=a4")
+    expect(page.get_by_role("heading", name="运行日志")).to_be_visible()
+    expect(page.get_by_text("暂无符合条件的日志。")).to_be_visible()
+
+    # 2. 题库筛选、分页与导出。
+    page.get_by_role("button", name="题库管理").click()
+    expect(page.get_by_role("heading", name="题库管理")).to_be_visible()
+    expect(page.get_by_text("匹配 98 / 98 题 · 1 / 10 页")).to_be_visible()
+    expect(page.locator("tbody tr")).to_have_count(10)
+
+    page.get_by_label("搜索题目关键词").fill("没有这种题目的关键词")
+    expect(page.get_by_text("匹配 0 / 98 题 · 1 / 1 页")).to_be_visible()
+    expect(page.get_by_text("没有匹配的题目。")).to_be_visible()
+    expect(page.get_by_role("button", name="导出筛选结果")).to_be_disabled()
+
+    page.get_by_label("搜索题目关键词").fill("")
+    expect(page.get_by_text("匹配 98 / 98 题 · 1 / 10 页")).to_be_visible()
+    page.get_by_role("button", name="下一页").click()
+    expect(page.get_by_text("匹配 98 / 98 题 · 2 / 10 页")).to_be_visible()
+
+    with page.expect_download() as out:
+        page.get_by_role("button", name="导出筛选结果").click()
+    assert out.value.suggested_filename.endswith(".json")
+    assert out.value.path().stat().st_size > 0
+
+    # 3. 系统配置读取 Prompt 模板。
+    page.get_by_role("button", name="系统配置").click()
+    expect(page.get_by_role("heading", name="系统配置")).to_be_visible()
+    expect(page.get_by_text("查看 Prompt 模板")).to_be_visible()
+    expect(page.get_by_text("查看行业自动识别关键词")).to_be_visible()
+
+    # 4. 前后台切换后按浏览器后退键，视图与深链标签页一起恢复；前进回到前台。
+    nav = page.get_by_role("navigation", name="主导航")
+    nav.get_by_role("link", name="前台应用").click()
+    expect(page.get_by_role("heading", name="模拟面试", level=1)).to_be_visible()
+    page.go_back()
+    expect(page.get_by_role("heading", name="运行日志")).to_be_visible()
+    page.go_forward()
+    expect(page.get_by_role("heading", name="模拟面试", level=1)).to_be_visible()
+    page.close()
+
+
+@pytest.mark.slow
 def test_build_gate_unlocks_history_details(
     gated_build, app_server_factory, chromium, local_store, monkeypatch,
 ):
