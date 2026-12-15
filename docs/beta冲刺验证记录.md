@@ -3,7 +3,7 @@
 > 用途：答辩与博客的证据材料。Alpha §12 已明确「只有截图不算验证」，
 > 本文件把**命令输出 + 覆盖率 + 界面截图**三者配对记录，缺失项标「待补」。
 
-**最近更新**：2026-12-14
+**最近更新**：2026-12-15
 
 ## 1. 自动化测试
 
@@ -15,7 +15,7 @@
 | 指标 | Alpha 基线 | Beta 当前 |
 | --- | --- | --- |
 | 通过用例 | 212 | **387** |
-| 跳过（slow） | 1 | 2 |
+| 跳过（slow） | 1 | 9 |
 | 语句覆盖率 | 86% | **93%**（3493 条语句，未覆盖 236 条） |
 
 Beta 新增的测试模块：
@@ -27,7 +27,7 @@ Beta 新增的测试模块：
 | `tests/unit/test_config.py` | `VoiceConfig` / `StoreConfig` / 访问口令 | 占位符不算已配置、总开关、Turso 缺一不可 |
 | `tests/unit/test_ratelimit.py` | `agent/ratelimit.py` | 令牌桶窗口、突发上限与拒绝分支 |
 | `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history*`、`/api/stats`、`/api/config` | 未配置返回 503、非二进制 415、识别失败 422、历史分页/详情/导出/删除、统计降级、口令与限流 |
-| `tests/browser/test_smoke.py` | 真实 Vue 构建 + 本地 uvicorn | 三视图切换、示例填充、6 轮作答、复盘报告、再面一次（`slow`，默认跳过） |
+| `tests/browser/test_smoke.py` | 真实 Vue 构建 + 本地 uvicorn | 三视图切换、示例填充、6 轮作答、复盘报告、再面一次；历史统计/筛选/分页、存储降级与构建期口令（`slow`，默认跳过） |
 
 > 说明：所有用例通过 `tests/conftest.py` 的自动 fixture 使用 `MemoryStore`，
 > **CI 与本地测试都不会连接真实 Turso 或讯飞**。
@@ -47,9 +47,14 @@ pytest tests/browser -m slow
 | 开始面试 | 填入示例简历与 JD 后 `PUT /api/interviews/{id}` 返回 200，题卡渲染 |
 | 完整面试 | 连续 6 轮 `POST /answers` 均返回 200，进入复盘报告（加权总分 / 逐题复盘） |
 | 再面一次 | `DELETE /api/interviews/{id}` 返回 204，表单清空并回到录入页 |
+| 历史统计与筛选 | 统计卡、7 天趋势与行业 × 阶段组合筛选结果正确 |
+| 分页回退 | 删除末页唯一记录后自动回到上一页，统计同步刷新 |
+| 存储降级与告警 | `storage=none` 隐藏历史面板；写入失败提示不影响面试继续 |
+| 构建期口令 | 注入 `VITE_SITE_GATE` 后可直接查看全部历史详情 |
 
 用例用后台线程启动 uvicorn，挂载真实 `frontend/dist`，模型与存储分别替换为
-`tests/fakes.FakeLLM` 和 `MemoryStore`；标记 `slow`，默认 CI 不执行。
+`tests/fakes.FakeLLM` 和 `MemoryStore`；标记 `slow`，默认 CI 不执行。当前共 **8 条**，
+`pytest tests/browser -m slow` → **8 passed**。
 
 ## 2. 持久化验证（Turso）
 
@@ -100,7 +105,7 @@ TURSO_AUTH_TOKEN=<REDACTED:credential>
 
 按 `docs/测试截图/README.md` 的命名规范存放，Beta 需要新增：
 
-1. `beta-pytest.png`：`pytest` 末行 `387 passed` 与覆盖率表
+1. `beta-pytest.png`：`pytest` 末行 `387 passed, 9 deselected` 与覆盖率表
 2. `beta-store.png`：`/api/history` 返回真实记录的截图
 3. `beta-voice-record.png`：录音中按钮显示计时
 4. `beta-voice-result.png`：识别文本已回填到回答框

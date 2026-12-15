@@ -445,10 +445,10 @@
 
 - 单元测试覆盖评分聚合、题库抽题与行业识别、工具函数、状态机、提示构建、语音分帧与存储 pipeline；
 - 集成测试用脚本化假模型跑完整面试，并使用 golden 快照校验报告格式；
-- 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有一条 Playwright 浏览器冒烟（`slow`，默认跳过）。
+- 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有 8 条 Playwright 浏览器用例（`slow`，默认跳过）。
 - **验收**：`pytest` 全绿，`slow` 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
-  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **93%**（387 条用例，3493 条语句，未覆盖 236 条）。
+  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **93%**（387 条默认用例，3493 条语句，未覆盖 236 条）。
   测试通过 `tests/conftest.py` 的自动 fixture 使用内存存储与假 ASR，CI 不连接真实 Turso 或讯飞。
 
 #### N5 性能
@@ -761,7 +761,7 @@
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
 | N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
-| N4 | `tests/`（**387 个用例**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 93% |
+| N4 | `tests/`（**387 个默认用例 + 9 条 `slow`**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 93% |
 | N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |

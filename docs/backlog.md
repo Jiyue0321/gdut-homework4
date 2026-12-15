@@ -17,7 +17,7 @@
 | B1 | 会话与轮次入库（V2.2） | 需求 §10.1、prototype-api §5.2 | ✅ Beta 已完成：`agent/store.py` 通过 Turso 的 HTTP pipeline 写入 `interviews` / `answers` / `session_states` / `session_logs`，新增 `GET /api/history`、详情、导出、删除与 `/api/stats` |
 | B2 | 题库写入与配置保存 | 复盘 §9.3 第 5 条 | 需要持久化 + 写权限。Streamlit Cloud 容器文件系统重启即重置，不能直接写 JSON / `.env` |
 | B3 | 题库 `difficulty` / `status` 字段 | prototype-api §5 | 题库页按难度与启用状态筛选；需要人工标注 98 道题 |
-| B4 | 面试历史与能力成长曲线 | 需求 §10.1 V2.2 | 依赖 B1；Beta 已提供历史列表、详情、导出、删除与统计接口，Vue 后台已接入最近列表，分页与成长曲线仍待前端接入 |
+| B4 | 面试历史与能力成长曲线 | 需求 §10.1 V2.2 | 依赖 B1；Beta 已提供历史列表、详情、导出、删除与统计接口，Vue 后台已接入分页、统计卡、7 天趋势与行业/阶段筛选，能力成长曲线仍待前端接入 |
 | B14 | 过期会话恢复 | Beta 实现记录 | ✅ Beta 已完成：`InterviewSession` 落库，进程重启或超过 1 小时后凭同一 ID 仍可继续作答；未配置 Turso 时降级为内存会话 |
 
 ## 2. 性能与体验
@@ -32,9 +32,9 @@
 
 | 编号 | 事项 | 来源 | 说明 |
 | --- | --- | --- | --- |
-| B8 | 浏览器级冒烟测试 | 复盘 §10.5 D1 | ✅ Beta 已完成：`tests/browser/test_smoke.py` 用 Playwright 渲染真实 `frontend/dist`，覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」；标记 `slow`，默认不跑 |
+| B8 | 浏览器级冒烟测试 | 复盘 §10.5 D1 | ✅ Beta 已完成：`tests/browser/test_smoke.py` 用 Playwright 渲染真实 `frontend/dist`，共 8 条用例，覆盖三视图切换、示例填充、6 轮作答、复盘报告、「再面一次」、历史统计/筛选/分页、存储降级与构建期口令；标记 `slow`，默认不跑 |
 | B9 | CI 多 Python 版本矩阵 | `.github/workflows/ci.yml` 注释 | 当前只跑 3.13；追加版本前需先确认 `requirements.txt` 的精确 pin 能装全 |
-| B10 | 覆盖率口径固化 | 复盘 §10.5 D5 | 每次调整统计范围都必须同步 CI、README 与需求 N4，避免两次材料数字互相矛盾；当前基线 387 passed / 93%（3493 条语句，未覆盖 236 条） |
+| B10 | 覆盖率口径固化 | 复盘 §10.5 D5 | 每次调整统计范围都必须同步 CI、README 与需求 N4，避免两次材料数字互相矛盾；当前基线 387 passed / 9 deselected（其中 8 条浏览器用例、1 条真实模型冒烟默认跳过）/ 93%（3493 条语句，未覆盖 236 条） |
 
 ## 4. 仓库与交付
 
