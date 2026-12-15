@@ -41,33 +41,16 @@ def chromium():
         browser.close()
 
 
-@pytest.fixture
-def app_server(monkeypatch, fake_llm):
-    """在后台线程启动 uvicorn，挂载真实的 frontend/dist 与内存版 API。"""
+def launch(application):
+    """在后台线程启动 uvicorn，返回地址与停止函数。"""
     uvicorn = pytest.importorskip("uvicorn")
-    import interview_api
-    from agent.config import LLMConfig, VoiceConfig
-
-    if not (interview_api.DIST / "index.html").is_file():
-        pytest.skip("frontend/dist 不存在。" + SETUP_HINT)
-
-    config = LLMConfig("https://api.deepseek.test/v1", "fixture-api-key", "fixture-model", use_mcp=False)
-    monkeypatch.setattr(interview_api, "load_config", lambda: config)
-    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig())
-    monkeypatch.setattr(interview_api, "LLMClient", lambda _config: fake_llm)
-    monkeypatch.setattr(fake_llm, "close", lambda: None, raising=False)
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
 
     server = uvicorn.Server(
-        uvicorn.Config(
-            interview_api.create_app(),
-            host="127.0.0.1",
-            port=port,
-            log_level="warning",
-        )
+        uvicorn.Config(application, host="127.0.0.1", port=port, log_level="warning")
     )
     thread = threading.Thread(target=server.run, name="uvicorn-smoke", daemon=True)
     thread.start()
@@ -80,10 +63,40 @@ def app_server(monkeypatch, fake_llm):
             raise RuntimeError("uvicorn 启动超时。")
         time.sleep(0.05)
 
-    yield f"http://127.0.0.1:{port}"
+    def stop():
+        server.should_exit = True
+        thread.join(timeout=10)
 
-    server.should_exit = True
-    thread.join(timeout=10)
+    return f"http://127.0.0.1:{port}", stop
+
+
+@pytest.fixture
+def app_server_factory(monkeypatch, fake_llm, request):
+    """按需启动 uvicorn；测试可以替换存储实现后启动多个实例。"""
+    import interview_api
+    from agent.config import LLMConfig, VoiceConfig
+
+    if not (interview_api.DIST / "index.html").is_file():
+        pytest.skip("frontend/dist 不存在。" + SETUP_HINT)
+
+    config = LLMConfig("https://api.deepseek.test/v1", "fixture-api-key", "fixture-model", use_mcp=False)
+    monkeypatch.setattr(interview_api, "load_config", lambda: config)
+    monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig())
+    monkeypatch.setattr(interview_api, "LLMClient", lambda _config: fake_llm)
+    monkeypatch.setattr(fake_llm, "close", lambda: None, raising=False)
+
+    def start(*, store=None):
+        application = interview_api.create_app(store=store) if store is not None else interview_api.create_app()
+        url, stop = launch(application)
+        request.addfinalizer(stop)
+        return url
+
+    return start
+
+
+@pytest.fixture
+def app_server(app_server_factory):
+    return app_server_factory()
 
 
 @pytest.mark.slow
@@ -239,4 +252,156 @@ def test_reconnect_from_sleep_and_throttling(app_server, chromium):
     expect(page.get_by_role("button", name="开始面试")).to_be_enabled()
     for path in ("/api/history", "/api/stats", "/api/admin/config"):
         assert not any(path in url for url in background_requests)
+    page.close()
+
+
+@pytest.mark.slow
+def test_history_stats_and_industry_filter(app_server, chromium, local_store):
+    from datetime import datetime, timedelta, timezone
+
+    from playwright.sync_api import expect
+
+    from agent.store import InterviewRecord
+    from mcp_server.question_bank import industries_in_bank
+
+    today = datetime.now(timezone.utc)
+    yesterday = (today - timedelta(days=1)).isoformat(timespec="seconds")
+    industry_a, industry_b = industries_in_bank()[1:3]
+    records = [
+        InterviewRecord(id=str(uuid4()), role="后端A", industry=industry_a, phase="done",
+                        overall_score=4.0, created_at=today.isoformat(timespec="seconds")),
+        InterviewRecord(id=str(uuid4()), role="前端B", industry=industry_a, phase="interview",
+                        created_at=today.isoformat(timespec="seconds")),
+        InterviewRecord(id=str(uuid4()), role="数据C", industry=industry_b, phase="done",
+                        overall_score=3.0, created_at=yesterday),
+        InterviewRecord(id=str(uuid4()), role="测试D", industry=industry_b, phase="interview",
+                        created_at=today.isoformat(timespec="seconds")),
+    ]
+    for record in records:
+        local_store.save_interview(record)
+
+    page = chromium.new_page()
+    page.goto(f"{app_server}/?view=admin")
+
+    # 统计卡：总量 / 完成数 / 完成率 / 平均分（只有两场带分数）。
+    stats = page.locator(".stat")
+    expect(stats.filter(has_text="累计面试")).to_contain_text("4")
+    expect(stats.filter(has_text="已完成")).to_contain_text("2")
+    expect(stats.filter(has_text="完成率")).to_contain_text("50.0%")
+    expect(stats.filter(has_text="平均总分")).to_contain_text("3.5 / 5")
+
+    # 近 7 天趋势：今天 3 场、昨天 1 场，峰值柱高 45px。
+    trend = page.locator(".trend li")
+    expect(trend.last.locator("time")).to_have_attribute("datetime", today.date().isoformat())
+    expect(trend.last.locator("b")).to_have_text("3")
+    expect(trend.nth(-2).locator("b")).to_have_text("1")
+    assert trend.last.locator("span").evaluate("el => el.style.height") == "45px"
+
+    # 行业筛选：两个行业各 2 场；叠加阶段后各剩 1 场；无匹配时显示空态。
+    page.get_by_label("历史行业").select_option(industry_a)
+    expect(page.get_by_text("共 2 场 · 第 1 / 1 页")).to_be_visible()
+    expect(page.get_by_text("后端A", exact=True)).to_be_visible()
+    expect(page.get_by_text("数据C", exact=True)).to_have_count(0)
+
+    page.get_by_label("历史阶段").select_option("done")
+    expect(page.get_by_text("共 1 场 · 第 1 / 1 页")).to_be_visible()
+    expect(page.get_by_text("后端A", exact=True)).to_be_visible()
+    expect(page.get_by_text("前端B", exact=True)).to_have_count(0)
+
+    page.get_by_label("历史行业").select_option(industry_b)
+    expect(page.get_by_text("共 1 场 · 第 1 / 1 页")).to_be_visible()
+    expect(page.get_by_text("数据C", exact=True)).to_be_visible()
+
+    page.get_by_label("历史阶段").select_option("report")
+    expect(page.get_by_text("暂无符合条件的面试记录。")).to_be_visible()
+    page.close()
+
+
+@pytest.mark.slow
+def test_history_pagination_clamps_after_delete(app_server, chromium, local_store):
+    from datetime import datetime, timedelta, timezone
+
+    from playwright.sync_api import expect
+
+    from agent.store import InterviewRecord
+
+    base = datetime.now(timezone.utc) - timedelta(minutes=9)
+    records = [
+        InterviewRecord(
+            id=str(uuid4()), role=f"岗位{i}", phase="interview",
+            created_at=(base + timedelta(minutes=i)).isoformat(timespec="seconds"),
+        )
+        for i in range(9)
+    ]
+    for record in records:
+        local_store.save_interview(record)
+
+    # 本标签页标记为已结束，公开模式下才会出现详情与删除入口。
+    page = chromium.new_page()
+    page.add_init_script(";".join(
+        f"sessionStorage.setItem('mockstar.ended.{record.id}', '1')" for record in records
+    ))
+    page.goto(f"{app_server}/?view=admin")
+    expect(page.get_by_text("共 9 场 · 第 1 / 2 页")).to_be_visible()
+
+    page.get_by_role("button", name="下一页").click()
+    expect(page.get_by_text("共 9 场 · 第 2 / 2 页")).to_be_visible()
+    expect(page.locator("tbody")).to_contain_text("岗位0")
+    page.get_by_role("button", name="详情", exact=True).click()
+
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    page.once("dialog", lambda prompt: prompt.accept())
+    dialog.get_by_role("button", name="删除记录").click()
+
+    # 末页唯一一条被删除后，应自动回退到最后一页并刷新统计。
+    expect(page.get_by_text("共 8 场 · 第 1 / 1 页")).to_be_visible()
+    expect(page.locator("tbody")).not_to_contain_text("岗位0")
+    expect(page.locator(".stat").filter(has_text="累计面试")).to_contain_text("8")
+    page.close()
+
+
+@pytest.mark.slow
+def test_storage_none_hides_history_panel(app_server_factory, chromium):
+    from playwright.sync_api import expect
+
+    from agent.store import NullStore
+
+    url = app_server_factory(store=NullStore())
+    page = chromium.new_page()
+    page.goto(f"{url}/?view=admin")
+
+    expect(page.get_by_role("heading", name="后台管理", level=1)).to_be_visible()
+    expect(page.get_by_text("当前未配置持久化存储，历史记录不会保存。")).to_be_visible()
+    expect(page.get_by_role("button", name="刷新历史")).to_have_count(0)
+    expect(page.get_by_text("累计面试", exact=True)).to_have_count(0)
+    expect(page.get_by_label("历史行业")).to_have_count(0)
+    expect(page.get_by_text("暂无符合条件的面试记录。")).to_have_count(0)
+    page.close()
+
+
+@pytest.mark.slow
+def test_storage_warning_banner(app_server_factory, chromium, local_store, monkeypatch):
+    from playwright.sync_api import expect
+
+    from agent.store import StoreError
+
+    def broken(*_args, **_kwargs):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "save_bundle", broken)
+    url = app_server_factory(store=local_store)
+    page = chromium.new_page()
+    page.goto(url)
+    page.get_by_role("button", name="填入示例简历").click()
+    page.get_by_role("button", name="填入示例 JD").click()
+    with page.expect_response(
+        lambda response: response.request.method == "PUT" and "/api/interviews/" in response.url,
+        timeout=30_000,
+    ) as started:
+        page.get_by_role("button", name="开始面试").click()
+    assert started.value.ok, started.value.text()
+
+    expect(page.get_by_text("面试记录暂时无法保存，请稍后重试。")).to_be_visible()
+    expect(page.locator(".qcard .question")).to_be_visible(timeout=30_000)
     page.close()
