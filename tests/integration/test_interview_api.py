@@ -11,6 +11,7 @@ import interview_api
 from agent.config import AccessConfig, LLMConfig, RateLimitConfig, VoiceConfig
 from agent.state import FinalReport, Phase, TurnDecision
 from agent.store import InterviewRecord, StoreError
+from agent.tools import LocalTools
 from tests.fakes import make_question, make_score
 
 ACCESS = "s3" + "cret"
@@ -467,6 +468,24 @@ def test_interviews_rejects_when_all_sessions_busy(monkeypatch):
     interviews.close()
 
 
+def test_interviews_closes_restored_session_when_capacity_full(monkeypatch):
+    """恢复出会话但容量已满时，不能把多余会话留在内存，应关闭并 503。"""
+    monkeypatch.setattr(interview_api, "MAX_SESSIONS", 1)
+    interviews = interview_api.Interviews()
+    closed = []
+    restored = interview_api.Entry(
+        orchestrator=SimpleNamespace(close=lambda: closed.append("orchestrator")),
+        client=SimpleNamespace(close=lambda: closed.append("client")),
+    )
+    with interviews.use(uuid4(), create=True):
+        with pytest.raises(HTTPException) as error:
+            with interviews.use(uuid4(), restore=lambda: restored):
+                pass
+    assert error.value.status_code == 503
+    assert closed == ["orchestrator", "client"]
+    interviews.close()
+
+
 def test_interviews_evicts_least_recently_used_idle_session(monkeypatch):
     """容量满时淘汰最久未用的空闲会话，而不是直接拒绝新会话。"""
     monkeypatch.setattr(interview_api, "MAX_SESSIONS", 2)
@@ -600,6 +619,61 @@ def test_restore_returns_404_when_state_missing(api_client):
     assert api_client.get(f"/api/interviews/{uuid4()}").status_code == 404
 
 
+def test_restore_maps_state_read_failure_to_404(api_client, local_store, monkeypatch):
+    def broken(_interview_id):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "load_state", broken)
+    response = api_client.get(f"/api/interviews/{uuid4()}")
+    assert response.status_code == 404
+    assert "已结束或过期" in response.json()["detail"]
+
+
+def test_restore_maps_corrupted_state_to_404(api_client, local_store, monkeypatch):
+    monkeypatch.setattr(local_store, "load_state", lambda _id: {"session": {"broken": True}})
+
+    def broken(_state):
+        raise ValueError("状态损坏")
+
+    monkeypatch.setattr(interview_api.InterviewSession, "from_state", broken)
+    response = api_client.get(f"/api/interviews/{uuid4()}")
+    assert response.status_code == 404
+
+
+def test_restore_survives_log_read_failure(api_client, local_store, resume_text, jd_text, monkeypatch):
+    """调用日志读不出来不影响会话恢复，只是少一份统计。"""
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+
+    with TestClient(interview_api.create_app()) as first:
+        assert first.put(
+            url, json={"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+        ).status_code == 200
+
+    def broken(_interview_id):
+        raise StoreError("日志表挂了")
+
+    monkeypatch.setattr(local_store, "logs", broken)
+    with TestClient(interview_api.create_app()) as second:
+        response = second.get(url)
+        assert response.status_code == 200
+        assert response.json()["phase"] == "interview"
+
+
+def test_end_interview_survives_state_cleanup_failure(api_client, local_store, resume_text, jd_text, monkeypatch):
+    interview_id = str(uuid4())
+    url = f"/api/interviews/{interview_id}"
+    assert api_client.put(
+        url, json={"resume": resume_text, "jd": jd_text, "industry": "互联网后端"}
+    ).status_code == 200
+
+    def broken(_interview_id):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "delete_state", broken)
+    assert api_client.delete(url).status_code == 204
+
+
 def test_end_interview_clears_persisted_state(api_client, resume_text, jd_text):
     interview_id = str(uuid4())
     url = f"/api/interviews/{interview_id}"
@@ -697,6 +771,20 @@ def test_history_report_exports_without_memory_session(api_client, resume_text, 
     assert pdf.content.startswith(b"%PDF")
 
 
+def test_report_download_maps_render_failure_to_502(
+    api_client, resume_text, jd_text, monkeypatch
+):
+    _interview_id, url = _finish_interview(api_client, resume_text, jd_text)
+
+    def broken(_self, _report):
+        raise RuntimeError("渲染器爆炸")
+
+    monkeypatch.setattr(LocalTools, "render_report_md", broken)
+    response = api_client.get(f"{url}/report/md")
+    assert response.status_code == 502
+    assert "导出失败" in response.json()["detail"]
+
+
 def test_history_delete_removes_record_and_session(api_client, resume_text, jd_text):
     interview_id, url = _finish_interview(api_client, resume_text, jd_text)
 
@@ -717,6 +805,40 @@ def test_history_report_without_report_data_returns_409(api_client, local_store)
     local_store.save_interview(InterviewRecord(id=interview_id, phase="interview"))
     response = api_client.get(f"/api/history/{interview_id}/report/md")
     assert response.status_code == 409
+
+
+def test_history_report_maps_store_failure_to_503(api_client, local_store, monkeypatch):
+    def broken(_interview_id):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "find", broken)
+    response = api_client.get(f"/api/history/{uuid4()}/report/md")
+    assert response.status_code == 503
+    assert "暂时不可用" in response.json()["detail"]
+
+
+def test_history_report_maps_render_failure_to_502(
+    api_client, resume_text, jd_text, monkeypatch
+):
+    interview_id, _url = _finish_interview(api_client, resume_text, jd_text)
+
+    def broken(_report):
+        raise RuntimeError("渲染器爆炸")
+
+    monkeypatch.setattr(interview_api.toolkit, "render_report_md", broken)
+    response = api_client.get(f"/api/history/{interview_id}/report/md")
+    assert response.status_code == 502
+    assert "导出失败" in response.json()["detail"]
+
+
+def test_history_delete_maps_store_failure_to_503(api_client, local_store, monkeypatch):
+    def broken(_interview_id):
+        raise StoreError("数据库挂了")
+
+    monkeypatch.setattr(local_store, "delete", broken)
+    response = api_client.delete(f"/api/history/{uuid4()}")
+    assert response.status_code == 503
+    assert "暂时不可用" in response.json()["detail"]
 
 
 def test_oversized_request_body_returns_413(api_client, monkeypatch):

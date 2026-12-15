@@ -28,7 +28,7 @@
 | B1 | 面试与逐题记录持久化 | ✅ 完成 | `agent/store.py`（Turso HTTP pipeline）、`GET /api/history`、`tests/unit/test_store.py` |
 | B8 | 浏览器级冒烟测试 | ✅ 完成 | `tests/browser/test_smoke.py`（Playwright，`slow` 标记） |
 | — | 后端缺陷收口（D1–D14） | ✅ 完成 | 会话恢复、批量写入、历史详情/分页/导出/删除、聚合统计、日志落库、口令与限流，详见 [后端缺陷清单](后端缺陷清单.md) |
-| — | 自动化单元测试便于测试同学取证 | ✅ 完成 | 387 条用例、93% 覆盖率，操作说明见 [自动化测试操作指南](自动化测试操作指南.md) |
+| — | 自动化单元测试便于测试同学取证 | ✅ 完成 | 396 条用例、94% 覆盖率，操作说明见 [自动化测试操作指南](自动化测试操作指南.md) |
 | — | 线上语音回归（真实麦克风） | ⏳ 待测试同学执行 | 需要重新部署前端后录 2–3 段真实回答 |
 | — | Vercel 前端重新部署 | ⏳ 待执行 | 线上仍是旧包，未包含语音代码 |
 
@@ -145,7 +145,7 @@
 - 同一段 5.44 秒样例走 `scripts/smoke_asr.py --file ...`：
   修改前约 6.8 s，修改后 **3.0 s**（含 Python 启动与握手），识别文本不变；
 - 30 秒以内的真实回答，识别耗时从“≥ 录音时长”降到 **2–3 秒量级**；
-- 全量测试 387 passed，未破坏任何既有行为。
+- 全量测试 396 passed，未破坏任何既有行为。
 
 **这次的经验**
 
@@ -241,10 +241,10 @@ Alpha 留下的后端是“只读演示”：面试结束即丢、后台只有�
 
 | 指标 | Alpha 基线 | Beta 当前 |
 | --- | --- | --- |
-| 通过用例 | 212 | **387** |
+| 通过用例 | 212 | **396** |
 | 默认跳过（`slow`） | 1 | 9 |
 | 全量耗时 | 约 44 s | **39.84 s** |
-| 语句覆盖率 | 86% | **93%**（3493 条语句，未覆盖 236 条） |
+| 语句覆盖率 | 86% | **94%**（3493 条语句，未覆盖 216 条） |
 
 Beta 新增的测试模块：
 
@@ -253,7 +253,7 @@ Beta 新增的测试模块：
 | `tests/unit/test_voice.py` | 签名 URL、分帧、错误码映射、空/超长音频、默认不限速、`eos` 参数 |
 | `tests/unit/test_store.py` | Turso pipeline 请求形状、建表幂等、批量写入、连接复用与重试、错误转换、内存存储 |
 | `tests/unit/test_ratelimit.py` | 令牌桶窗口、突发上限与拒绝分支 |
-| `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history*`、`/api/stats`、`/api/config`、`/api/admin/config`；未配置 503、非二进制 415、识别失败 422、历史分页/详情/导出/删除、统计降级、口令与限流 |
+| `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history*`、`/api/stats`、`/api/config`、`/api/admin/config`；未配置 503、非二进制 415、识别失败 422、历史分页/详情/导出/删除、统计降级、导出/删除的存储故障 503、渲染失败 502、会话恢复降级 404、口令与限流 |
 | `tests/browser/test_smoke.py` | 真实构建 + 真实 HTTP 的完整面试冒烟（`slow`） |
 
 ### 5.2 语音耗时（同一段 5.44 秒官方样例）
@@ -334,7 +334,7 @@ Beta 新增的测试模块：
 
 **建议配图**：
 
-1. `pytest` 末行 `387 passed, 11 deselected` 与覆盖率总表（`beta-pytest.png`）；
+1. `pytest` 末行 `396 passed, 11 deselected` 与覆盖率总表（`beta-pytest.png`）；
 2. `pytest tests/browser -m slow` 的 `10 passed`；
 3. 语音识别修改前后的耗时对照（可用表格截图或终端计时截图）；
 4. 录音按钮计时中、识别文本回填回答框两张界面图；
