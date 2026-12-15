@@ -7,6 +7,11 @@ export function setGate(value) {
   gate = value.trim()
 }
 
+// 构建期或手动设置过口令后，后端已视为授权，可查看全部历史详情。
+export function hasGate() {
+  return gate !== ''
+}
+
 class ApiError extends Error {
   constructor(message, status = 0) {
     super(message)

@@ -4,7 +4,7 @@ import deployment from '../vercel.json'
 import InterviewView from './InterviewView.vue'
 import AdminView from './AdminView.vue'
 import RulesView from './RulesView.vue'
-import { api, setGate } from './api.js'
+import { api, hasGate, setGate } from './api.js'
 import { useInterview } from './useInterview.js'
 
 const navigation = [
@@ -29,6 +29,8 @@ const bank = ref({ questions: [], industries: [] })
 const connectionError = ref(null)
 const needsGate = ref(false)
 const passcode = ref('')
+// 构建期注入口令时首请求即成功，needsGate 不会置真，因此还要看当前是否已持有口令。
+const unlocked = computed(() => needsGate.value || hasGate())
 const backend = deployment.rewrites.find(rule => rule.source === '/api/:path*')?.destination
 const wakeUrl = import.meta.env.PROD && backend?.startsWith('https://') ? new URL(backend).origin : ''
 const loading = ref(false)
@@ -111,7 +113,7 @@ onUnmounted(() => window.removeEventListener('popstate', restoreView))
       :error="error?.message" :can-refresh="Boolean(id && [0, 404, 409].includes(error?.status))"
       @start="start" @answer="answer" @retry="retry" @reset="end" @refresh="refresh" />
     <AdminView v-if="view === 'admin' && config" :config="config" :bank="bank" :session="session"
-      :interview-id="id" :unlocked="needsGate"
+      :interview-id="id" :unlocked="unlocked"
       :busy="Boolean(busy || loading)" :error="error?.message" @refresh="refresh" />
     <p v-if="view === 'admin' && loading && !config" class="card status-message" role="status">正在连接面试服务…</p>
     <RulesView v-if="view === 'rules'" />

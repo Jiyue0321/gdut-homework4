@@ -13,9 +13,13 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import socket
+import subprocess
 import threading
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -76,16 +80,17 @@ def app_server_factory(monkeypatch, fake_llm, request):
     import interview_api
     from agent.config import LLMConfig, VoiceConfig
 
-    if not (interview_api.DIST / "index.html").is_file():
-        pytest.skip("frontend/dist 不存在。" + SETUP_HINT)
-
     config = LLMConfig("https://api.deepseek.test/v1", "fixture-api-key", "fixture-model", use_mcp=False)
     monkeypatch.setattr(interview_api, "load_config", lambda: config)
     monkeypatch.setattr(interview_api, "load_voice_config", lambda: VoiceConfig())
     monkeypatch.setattr(interview_api, "LLMClient", lambda _config: fake_llm)
     monkeypatch.setattr(fake_llm, "close", lambda: None, raising=False)
 
-    def start(*, store=None):
+    def start(*, store=None, dist=None):
+        if dist is not None:
+            monkeypatch.setattr(interview_api, "DIST", dist)
+        elif not (interview_api.DIST / "index.html").is_file():
+            pytest.skip("frontend/dist 不存在。" + SETUP_HINT)
         application = interview_api.create_app(store=store) if store is not None else interview_api.create_app()
         url, stop = launch(application)
         request.addfinalizer(stop)
@@ -97,6 +102,32 @@ def app_server_factory(monkeypatch, fake_llm, request):
 @pytest.fixture
 def app_server(app_server_factory):
     return app_server_factory()
+
+
+@pytest.fixture(scope="module")
+def gated_build(tmp_path_factory):
+    """用构建期口令把前端构建到临时目录，避免改动 frontend/dist。"""
+    frontend = Path(__file__).resolve().parents[2] / "frontend"
+    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    if not npm or not (frontend / "node_modules").is_dir():
+        pytest.skip("缺少 npm 或 frontend/node_modules。" + SETUP_HINT)
+    output = tmp_path_factory.mktemp("gated-dist") / "dist"
+    try:
+        result = subprocess.run(
+            [npm, "run", "build", "--", "--outDir", str(output), "--emptyOutDir"],
+            cwd=frontend,
+            env={**os.environ, "VITE_SITE_GATE": "<REDACTED:credential>"},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        pytest.skip(f"构建带口令的前端失败：{exc}。" + SETUP_HINT)
+    if result.returncode != 0 or not (output / "index.html").is_file():
+        pytest.skip(f"构建带口令的前端失败：{result.stderr[-500:]}。" + SETUP_HINT)
+    return output
 
 
 @pytest.mark.slow
@@ -404,4 +435,35 @@ def test_storage_warning_banner(app_server_factory, chromium, local_store, monke
 
     expect(page.get_by_text("面试记录暂时无法保存，请稍后重试。")).to_be_visible()
     expect(page.locator(".qcard .question")).to_be_visible(timeout=30_000)
+    page.close()
+
+
+@pytest.mark.slow
+def test_build_gate_unlocks_history_details(
+    gated_build, app_server_factory, chromium, local_store, monkeypatch,
+):
+    from playwright.sync_api import expect
+
+    from agent.store import InterviewRecord
+
+    for role in ("闸门A", "闸门B"):
+        local_store.save_interview(InterviewRecord(id=str(uuid4()), role=role, phase="done"))
+
+    # 后端校验同一个口令，前端构建时已注入口令，首请求即成功。
+    monkeypatch.setenv("API_ACCESS_TOKEN", "<REDACTED:credential>")
+    url = app_server_factory(store=local_store, dist=gated_build)
+
+    page = chromium.new_page()
+    page.goto(f"{url}/?view=admin")
+
+    # 不再需要手动输入口令，也不会退回公开模式。
+    expect(page.locator("#passcode")).to_have_count(0)
+    expect(page.get_by_text("公开模式下，仅显示本标签页发起的面试详情。")).to_have_count(0)
+    expect(page.get_by_role("button", name="详情", exact=True)).to_have_count(2)
+
+    # 详情接口确实带上了构建期口令，能打开别人的记录。
+    page.get_by_role("button", name="详情", exact=True).first.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("heading")).to_contain_text("闸门")
     page.close()
