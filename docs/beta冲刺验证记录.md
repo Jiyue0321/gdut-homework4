@@ -14,9 +14,9 @@
 
 | 指标 | Alpha 基线 | Beta 当前 |
 | --- | --- | --- |
-| 通过用例 | 212 | **396** |
+| 通过用例 | 212 | **412** |
 | 跳过（slow） | 1 | 9 |
-| 语句覆盖率 | 86% | **94%**（3493 条语句，未覆盖 216 条） |
+| 语句覆盖率 | 86% | **95%**（3493 条语句，未覆盖 186 条） |
 
 Beta 新增的测试模块：
 
@@ -107,7 +107,7 @@ TURSO_AUTH_TOKEN=<REDACTED:credential>
 
 按 `docs/测试截图/README.md` 的命名规范存放，Beta 需要新增：
 
-1. `beta-pytest.png`：`pytest` 末行 `396 passed, 11 deselected` 与覆盖率表
+1. `beta-pytest.png`：`pytest` 末行 `412 passed, 11 deselected` 与覆盖率表
 2. `beta-store.png`：`/api/history` 返回真实记录的截图
 3. `beta-voice-record.png`：录音中按钮显示计时
 4. `beta-voice-result.png`：识别文本已回填到回答框
