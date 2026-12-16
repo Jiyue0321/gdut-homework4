@@ -887,3 +887,48 @@ def test_turso_read_works_on_readonly_database(monkeypatch):
     monkeypatch.setattr("requests.post", deny_schema)
     store = TursoStore("https://db.turso.io", "tok")
     assert store.count() == 7
+
+
+def test_turso_read_reraises_real_store_errors(monkeypatch):
+    """只读路径只吞「表还没建」，鉴权或网络错误必须继续上抛。"""
+    body = {"results": [{"type": "error", "error": {"message": "unauthorized"}}]}
+    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(body=body))
+    with pytest.raises(StoreError, match="unauthorized"):
+        TursoStore("https://db.turso.io", "tok").history()
+
+
+def test_turso_ensure_skips_schema_when_another_thread_won(monkeypatch):
+    """拿到锁后发现别的线程已建好表，不应再发一次建表请求。"""
+    monkeypatch.setattr("requests.post", lambda *a, **k: pytest.fail("不应再次建表"))
+    store = TursoStore("https://db.turso.io", "tok")
+
+    class RacingLock:
+        def __enter__(self):
+            store._ready = True
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    store._lock = RacingLock()
+    store.ensure()
+    assert store._ready
+
+
+def test_turso_execute_without_attempts_reports_network_error(monkeypatch):
+    """重试次数被配成负数时循环一次都不跑，也要给出可读错误而不是 None。"""
+    monkeypatch.setattr("requests.post", lambda *a, **k: pytest.fail("不应发请求"))
+    with pytest.raises(StoreError, match="无法连接 Turso"):
+        TursoStore("https://db.turso.io", "tok", retries=-1).execute([statement("select 1")])
+
+
+def test_turso_load_state_treats_empty_value_as_missing(monkeypatch):
+    monkeypatch.setattr(
+        "requests.post",
+        lambda *a, **k: FakeResponse(body=ok_result([[{"type": "text", "value": ""}]])),
+    )
+    assert TursoStore("https://db.turso.io", "tok").load_state("a") is None
+
+
+def test_null_store_save_bundle_is_a_no_op():
+    assert NullStore().save_bundle(InterviewRecord(id="a"), [], {}, None) is None

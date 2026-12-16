@@ -185,3 +185,20 @@ def test_transcribe_maps_timeout_and_connection_errors(monkeypatch):
     monkeypatch.setattr("websockets.sync.client.connect", offline)
     with pytest.raises(ASRError, match="连接讯飞语音服务失败"):
         XfyunASR(APP, KEY, SECRET).transcribe(b"\x00\x00" * 10)
+
+
+def test_stream_rejects_audio_shorter_than_one_frame():
+    asr = XfyunASR(APP, KEY, SECRET, interval=0)
+    with pytest.raises(ASRError, match="录音太短"):
+        asr._stream(FakeSocket(), b"")
+
+
+def test_stream_paces_frames_when_interval_is_set(monkeypatch):
+    """显式配置 interval 时（模拟实时推流），每帧之间按间隔 sleep，最后一帧除外。"""
+    pauses: list[float] = []
+    monkeypatch.setattr("agent.asr_xfyun.sleep", pauses.append)
+    socket = FakeSocket([result(["好"])])
+    asr = XfyunASR(APP, KEY, SECRET, interval=0.1)
+
+    assert asr._stream(socket, b"\x00\x00" * 3000) == "好"
+    assert pauses == [0.1, 0.1, 0.1, 0.1]  # 5 帧之间停 4 次

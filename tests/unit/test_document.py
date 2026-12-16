@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 
@@ -107,3 +109,44 @@ def test_extract_utf16_text_file():
     data = "岗位职责：后端开发与性能优化".encode("utf-16")
     result = document.extract_document("jd.txt", data)
     assert "后端开发" in result["text"]
+
+
+def test_decode_skips_unavailable_detector_and_reports_error(monkeypatch):
+    """字符集检测不可用时直接给出可读错误，而不是抛出底层异常。"""
+    monkeypatch.setattr(document, "_detect_encoding", lambda _data: "")
+    with pytest.raises(document.DocumentError, match="无法识别文本编码"):
+        document.extract_document("resume.txt", b"\x81\x7f\x81")
+
+
+def test_decode_continues_when_detected_codec_cannot_decode(monkeypatch):
+    monkeypatch.setattr(document, "_detect_encoding", lambda _data: "ascii")
+    with pytest.raises(document.DocumentError, match="无法识别文本编码"):
+        document.extract_document("resume.txt", b"\xff\xfe\x00")
+
+
+def test_detect_encoding_returns_empty_when_detector_missing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "charset_normalizer", None)
+    assert document._detect_encoding(b"\x80") == ""
+
+
+def test_detect_encoding_returns_empty_when_no_best_match(monkeypatch):
+    fake = SimpleNamespace(from_bytes=lambda _data: SimpleNamespace(best=lambda: None))
+    monkeypatch.setitem(sys.modules, "charset_normalizer", fake)
+    assert document._detect_encoding(b"\x80") == ""
+
+
+def test_pdf_without_pages_is_rejected(monkeypatch):
+    import pdfplumber
+
+    class EmptyPDF:
+        pages: list = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+    monkeypatch.setattr(pdfplumber, "open", lambda _buffer: EmptyPDF())
+    with pytest.raises(document.DocumentError, match="没有页面"):
+        document.extract_document("resume.pdf", b"%PDF-1.7")

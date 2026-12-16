@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from agent.telemetry import CountingChat, InstrumentedTools, Recorder
+from agent.telemetry import CountingChat, InstrumentedTools, Recorder, get_recorder
 from ui.admin import render as render_admin
 
 TIMEOUT = 90
@@ -97,6 +97,65 @@ def test_rows_are_localized_for_display():
     assert row["类型"] == "工具"
     assert row["耗时(ms)"] == 12
     assert "count=2" in row["内容"]
+
+
+def test_recorder_load_log_restores_and_clear_resets():
+    """重启后从持久化日志恢复累计值；没有数据时保持空白，不抛异常。"""
+    recorder = Recorder()
+    recorder.load_log(None)
+    assert recorder.events == []
+
+    recorder.load_log(
+        {
+            "summary": {"llm_calls": 3, "tool_calls": 2, "llm_errors": 1},
+            "events": [
+                {
+                    "time": "10:00:00",
+                    "level": "INFO",
+                    "kind": "tool",
+                    "message": "tool pick_questions",
+                    "duration_ms": 5,
+                }
+            ],
+        }
+    )
+    summary = recorder.summary()
+    assert (summary["llm_calls"], summary["tool_calls"], summary["llm_errors"]) == (3, 2, 1)
+    assert recorder.events[0]["message"] == "tool pick_questions"
+
+    recorder.clear()
+    assert recorder.events == []
+    assert recorder.summary()["llm_calls"] == 0
+
+
+def test_detail_summarises_tool_results():
+    from agent.telemetry import _detail
+
+    assert _detail({"questions": [1, 2]}) == "count=2"
+    assert _detail({"count": 4}) == "count=4"
+    assert _detail({"other": 1}) == "keys=1"
+    assert _detail(3) == ""
+    assert _detail("  文本  ") == "文本"
+
+
+def test_counting_chat_passes_through_other_attributes():
+    recorder = Recorder()
+    inner = _FakeLLM()
+    inner.temperature = 0.2
+    assert CountingChat(inner, recorder).temperature == 0.2
+
+
+def test_get_recorder_uses_streamlit_session_state(monkeypatch):
+    """不给 st 模块时自动 import streamlit，并在会话状态里复用同一个记录器。"""
+    from types import SimpleNamespace
+    import sys
+
+    fake = SimpleNamespace(session_state={})
+    monkeypatch.setitem(sys.modules, "streamlit", fake)
+
+    recorder = get_recorder()
+    assert fake.session_state["telemetry"] is recorder
+    assert get_recorder() is recorder
 
 
 # ---------------------------------------------------------------- 后台页

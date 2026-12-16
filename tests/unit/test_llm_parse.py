@@ -6,7 +6,13 @@ import json
 
 import pytest
 
-from agent.llm import _json_candidates, _parse_structured, _repair_json
+from agent.llm import (
+    _brief_error,
+    _json_candidates,
+    _parse_structured,
+    _repair_json,
+    _with_schema_rules,
+)
 from agent.state import AnswerScore
 
 VALID = {
@@ -71,3 +77,27 @@ def test_candidates_are_unique_and_non_empty():
 def test_unrecoverable_output_raises():
     with pytest.raises(Exception):
         _parse_structured("完全不是 JSON 的一段话", AnswerScore)
+
+
+def test_schema_rules_append_to_existing_system_message():
+    convo = _with_schema_rules([{"role": "system", "content": "你是面试官"}], AnswerScore)
+    assert convo[0]["content"].startswith("你是面试官")
+    assert "只输出一个 JSON 对象" in convo[0]["content"]
+
+
+def test_repair_accepts_space_before_colon():
+    assert json.loads(_repair_json('{"a" : 1}')) == {"a": 1}
+
+
+def test_repair_keeps_escaped_quotes_when_dropping_tail():
+    text = '{"a": "他说\\"好\\"", "b": '
+    payload = json.loads(_repair_json(text, keep_partial_string=False))
+    assert payload["a"] == '他说"好"'
+
+
+def test_repair_blank_input_falls_back_to_stripped_text():
+    assert _repair_json("   ", keep_partial_string=False) == ""
+
+
+def test_brief_error_formats_plain_exceptions():
+    assert _brief_error(json.JSONDecodeError("bad", "", 0)).startswith("bad")
