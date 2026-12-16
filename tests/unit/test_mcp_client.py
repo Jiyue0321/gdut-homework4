@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -102,6 +104,132 @@ def test_mcp_text_tool_raises_on_error_prefix():
 def test_open_tools_follows_use_mcp_flag():
     assert isinstance(open_tools(LLMConfig("https://x/v1", "k", "m", use_mcp=False)), LocalTools)
     assert isinstance(open_tools(LLMConfig("https://x/v1", "k", "m", use_mcp=True)), MCPTools)
+
+
+class _RecordingClient:
+    """记录包装层发给 MCP 的工具名与参数，并返回可控结果。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.json_result: object = {"ok": True}
+        self.text_result = "互联网"
+
+    async def call_tool_json(self, name: str, arguments: dict):
+        self.calls.append((name, arguments))
+        if name == "render_report_pdf":
+            return {"pdf_base64": base64.b64encode(b"%PDF-1.7").decode("ascii")}
+        return self.json_result
+
+    async def call_tool(self, name: str, arguments: dict) -> str:
+        self.calls.append((name, arguments))
+        return self.text_result
+
+
+class _RecordingTools(MCPTools):
+    """跳过真实子进程，直接在事件循环里跑一次工具调用。"""
+
+    def __init__(self, client: _RecordingClient) -> None:
+        self.client = client
+
+    def _run(self, factory):
+        return asyncio.run(factory(self.client))
+
+
+def test_mcp_wrapper_forwards_json_arguments():
+    client = _RecordingClient()
+    tools = _RecordingTools(client)
+
+    assert tools.check_resume_quality("简历正文") == {"ok": True}
+    assert client.calls[-1] == ("check_resume_quality", {"text": "简历正文"})
+
+    tools.match_competencies([{"name": "系统设计", "weight": 0.4}])
+    name, args = client.calls[-1]
+    assert name == "match_competencies"
+    assert json.loads(args["competencies_json"]) == [{"name": "系统设计", "weight": 0.4}]
+
+    tools.pick_questions(["系统设计"], "tech", 3, seed=7, industry="互联网")
+    name, args = client.calls[-1]
+    assert name == "pick_questions"
+    assert json.loads(args["competencies_json"]) == ["系统设计"]
+    assert (args["agent"], args["count"], args["seed"], args["industry"]) == (
+        "tech",
+        3,
+        7,
+        "互联网",
+    )
+
+    assert tools.list_industries() == {"ok": True}
+    assert client.calls[-1] == ("list_industries", {})
+
+
+def test_mcp_wrapper_encodes_binary_and_mapping_arguments():
+    client = _RecordingClient()
+    tools = _RecordingTools(client)
+
+    tools.extract_document("简历.pdf", b"%PDF-1.7")
+    name, args = client.calls[-1]
+    assert name == "extract_document"
+    assert args["filename"] == "简历.pdf"
+    assert base64.b64decode(args["content_base64"]) == b"%PDF-1.7"
+
+    tools.aggregate_scores([{"score": 4}], {"系统设计": 0.6})
+    name, args = client.calls[-1]
+    assert name == "aggregate_scores"
+    assert json.loads(args["turns_json"]) == [{"score": 4}]
+    assert json.loads(args["weights_json"]) == {"系统设计": 0.6}
+
+    tools.merge_cross_exam([4.0, 5.0])
+    assert client.calls[-1] == ("merge_cross_exam", {"scores_json": "[4.0, 5.0]"})
+
+    tools.export_report("复盘.md", "# 报告")
+    assert client.calls[-1] == ("export_report", {"filename": "复盘.md", "content": "# 报告"})
+
+    tools.export_report_pdf("复盘.pdf", {"overall_score": 4})
+    name, args = client.calls[-1]
+    assert name == "export_report_pdf"
+    assert args["filename"] == "复盘.pdf"
+    assert json.loads(args["report_json"]) == {"overall_score": 4}
+
+
+def test_mcp_text_wrappers_keep_plain_text():
+    client = _RecordingClient()
+    tools = _RecordingTools(client)
+
+    assert tools.render_report_md({"overall_score": 4}) == "互联网"
+    name, args = client.calls[-1]
+    assert name == "render_report_md"
+    assert json.loads(args["report_json"]) == {"overall_score": 4}
+
+    client.text_result = "  互联网  "
+    assert tools.detect_industry("招聘后端") == "互联网"
+    assert client.calls[-1] == ("detect_industry", {"jd_text": "招聘后端"})
+
+
+def test_mcp_pdf_wrapper_decodes_base64():
+    client = _RecordingClient()
+    tools = _RecordingTools(client)
+
+    assert tools.render_report_pdf({"overall_score": 4}) == b"%PDF-1.7"
+    name, args = client.calls[-1]
+    assert name == "render_report_pdf"
+    assert json.loads(args["report_json"]) == {"overall_score": 4}
+
+
+def test_local_tools_export_delegates_to_toolkit(monkeypatch):
+    """本地直调的导出接口只做转发，落盘与校验都在 toolkit 里。"""
+    from mcp_server import toolkit as toolkit_module
+
+    monkeypatch.setattr(toolkit_module, "export_report", lambda name, content: {"path": name})
+    monkeypatch.setattr(
+        toolkit_module, "export_report_pdf", lambda name, report: {"path": name, "report": report}
+    )
+
+    tools = LocalTools()
+    assert tools.export_report("复盘.md", "# 报告") == {"path": "复盘.md"}
+    assert tools.export_report_pdf("复盘.pdf", {"overall_score": 4}) == {
+        "path": "复盘.pdf",
+        "report": {"overall_score": 4},
+    }
 
 
 class _Done:
