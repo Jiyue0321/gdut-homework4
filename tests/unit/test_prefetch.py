@@ -111,6 +111,51 @@ def test_stale_prefetch_discarded_after_followup():
     assert session.prefetched is None or session.prefetched[0] == session.slot_index
 
 
+def test_prefetch_cancels_stale_pending_future():
+    """槽位已变化的旧预取要先取消，避免后台线程做无效出题。"""
+    orchestrator = make_orchestrator(build_fake_llm())
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "岗位")
+
+    class FakeFuture:
+        def __init__(self) -> None:
+            self.cancelled = False
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    stale = FakeFuture()
+    session.prefetched = (session.slot_index - 1, stale)
+    orchestrator.prefetch_next_question(session)
+
+    assert stale.cancelled
+    assert session.prefetched is not None
+    assert session.prefetched[0] == session.slot_index
+
+
+def test_bank_hint_failure_degrades_to_empty():
+    """题库取不到参考题时静默降级为空，不影响出题。"""
+
+    class BrokenBank(LocalTools):
+        def pick_questions(self, *args, **kwargs):
+            raise RuntimeError("题库读取失败")
+
+    orchestrator = Orchestrator(build_fake_llm(), BrokenBank())
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "岗位")
+
+    assert orchestrator._bank_hints(session, session.plan.slots[0]) == []
+
+
+def test_apply_question_falls_back_when_prefetch_returned_none():
+    """预取只拿到槽位、没拿到题目时，退回同步出题一次。"""
+    orchestrator = make_orchestrator(build_fake_llm())
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "岗位")
+    slot = session.plan.slots[1]
+
+    orchestrator._apply_question(session, (slot, None))
+
+    assert session.current_question is not None
+
+
 def test_prefetch_failure_falls_back_to_sync_generation():
     """预取抛异常时不能让面试卡住，应回退为同步出题。"""
 

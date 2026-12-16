@@ -785,6 +785,34 @@ def test_report_download_maps_render_failure_to_502(
     assert "导出失败" in response.json()["detail"]
 
 
+def test_report_pdf_download_maps_render_failure_to_502(
+    api_client, resume_text, jd_text, monkeypatch
+):
+    _interview_id, url = _finish_interview(api_client, resume_text, jd_text)
+
+    def broken(_self, _report):
+        raise RuntimeError("PDF 渲染器爆炸")
+
+    monkeypatch.setattr(LocalTools, "render_report_pdf", broken)
+    response = api_client.get(f"{url}/report/pdf")
+    assert response.status_code == 502
+    assert "导出失败" in response.json()["detail"]
+
+
+def test_history_report_pdf_maps_render_failure_to_502(
+    api_client, resume_text, jd_text, monkeypatch
+):
+    interview_id, _url = _finish_interview(api_client, resume_text, jd_text)
+
+    def broken(_report):
+        raise RuntimeError("PDF 渲染器爆炸")
+
+    monkeypatch.setattr(interview_api.toolkit, "render_report_pdf_bytes", broken)
+    response = api_client.get(f"/api/history/{interview_id}/report/pdf")
+    assert response.status_code == 502
+    assert "导出失败" in response.json()["detail"]
+
+
 def test_history_delete_removes_record_and_session(api_client, resume_text, jd_text):
     interview_id, url = _finish_interview(api_client, resume_text, jd_text)
 

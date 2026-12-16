@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from agent.orchestrator import InterviewConfig, InterviewSession, Orchestrator, _friendly_error
-from agent.state import AnswerScore, Phase, Turn
+from agent.state import AnswerScore, FinalReport, Phase, Turn
 from agent.tools import LocalTools
 from tests.conftest import JD_TEXT, RESUME_TEXT, build_fake_llm
 
@@ -405,6 +405,63 @@ def test_retry_regenerates_failed_report():
     session = orchestrator.retry(session)
     assert session.phase.value == "done"
     assert session.narrative["action_plan"]
+
+
+def test_retry_reruns_cross_exam_and_report():
+    """交叉拷问阶段失败后重试，应直接补完拷问与复盘。"""
+    llm = build_fake_llm()
+    orchestrator = make_orchestrator(llm)
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "岗位")
+    session = orchestrator.answer(session, "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。")
+    assert session.turns
+
+    session.phase = Phase.CROSS_EXAM
+    session.current_question = None
+    session = orchestrator.retry(session)
+
+    assert session.error == ""
+    assert session.phase == Phase.DONE
+    assert session.cross_exam is not None
+    assert session.narrative["action_plan"]
+
+
+def test_retry_without_plan_reports_friendly_message():
+    """既没有当前题也没有计划时，重试要给出可读提示而不是静默失败。"""
+    orchestrator = make_orchestrator(build_fake_llm())
+    session = InterviewSession(phase=Phase.INTERVIEW)
+    session.plan = None
+    session.current_question = None
+
+    session = orchestrator.retry(session)
+
+    assert "没有拿到题目" in session.error
+
+
+def test_retry_is_noop_outside_actionable_phases():
+    """空闲等无操作阶段重试时保持原样，不报错也不改动会话。"""
+    orchestrator = make_orchestrator(build_fake_llm())
+    session = InterviewSession()
+
+    result = orchestrator.retry(session)
+
+    assert result is session
+    assert result.phase == Phase.IDLE
+    assert result.error == ""
+
+
+def test_retry_maps_exception_to_friendly_message():
+    """复盘阶段模型再次失败时，保留在报告阶段并给出中文错误。"""
+    llm = build_fake_llm()
+    orchestrator = make_orchestrator(llm)
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "岗位")
+    session = orchestrator.answer(session, "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。")
+    session.phase = Phase.REPORT
+    llm.responses.pop(FinalReport)
+
+    session = orchestrator.retry(session)
+
+    assert session.error
+    assert session.phase == Phase.REPORT
 
 
 def test_session_state_roundtrip_keeps_progress():

@@ -102,3 +102,160 @@ def test_mcp_text_tool_raises_on_error_prefix():
 def test_open_tools_follows_use_mcp_flag():
     assert isinstance(open_tools(LLMConfig("https://x/v1", "k", "m", use_mcp=False)), LocalTools)
     assert isinstance(open_tools(LLMConfig("https://x/v1", "k", "m", use_mcp=True)), MCPTools)
+
+
+class _Done:
+    def result(self, timeout=None):
+        if getattr(self, "error", None) is not None:
+            raise self.error
+        return None
+
+
+def _stub_reset_scheduler(monkeypatch, module: str, error: Exception | None = None):
+    """替换 ``run_coroutine_threadsafe``：同步跑完 reset 协程并返回假 Future。"""
+
+    def fake(coro, loop):
+        try:
+            asyncio.run(coro)
+        except Exception as exc:  # pragma: no cover - 模拟 reset 自身失败
+            error_seen = exc
+        else:
+            error_seen = error
+        done = _Done()
+        done.error = error_seen
+        return done
+
+    monkeypatch.setattr(f"{module}.asyncio.run_coroutine_threadsafe", fake)
+
+
+class _CrashOnceServer:
+    def __init__(self) -> None:
+        self.failures = 1
+        self.resets = 0
+
+    def _ensure_loop(self):
+        return object()
+
+    async def reset(self) -> None:
+        self.resets += 1
+
+    def run(self, factory):
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("子进程崩溃")
+        return factory(None)
+
+
+def test_mcp_tool_resets_and_retries_after_subprocess_crash(monkeypatch):
+    server = _CrashOnceServer()
+    _stub_reset_scheduler(monkeypatch, "agent.tools")
+    monkeypatch.setattr(MCPTools, "_server", lambda self: server)
+
+    assert MCPTools()._run(lambda _client: "ok") == "ok"
+    assert server.resets == 1
+    assert server.failures == 0
+
+
+def test_mcp_tool_still_retries_when_reset_fails(monkeypatch):
+    """reset 本身失败（管道已断）也要吞掉异常，再试一次调用。"""
+    server = _CrashOnceServer()
+    _stub_reset_scheduler(monkeypatch, "agent.tools", error=RuntimeError("reset 失败"))
+    monkeypatch.setattr(MCPTools, "_server", lambda self: server)
+
+    assert MCPTools()._run(lambda _client: "ok") == "ok"
+    assert server.resets == 1
+
+
+def test_server_process_reset_closes_stack_and_clears_session():
+    from agent.mcp_client import _ServerProcess
+
+    server = _ServerProcess("x")
+    closed: list[bool] = []
+
+    class Stack:
+        async def aclose(self):
+            closed.append(True)
+
+    server._stack = Stack()
+    server._session = object()
+    server._tool_names = ["a"]
+
+    asyncio.run(server.reset())
+
+    assert closed == [True]
+    assert server._stack is None
+    assert server._session is None
+    assert server.tool_names == []
+
+
+def test_server_process_reset_swallows_close_errors():
+    from agent.mcp_client import _ServerProcess
+
+    server = _ServerProcess("x")
+
+    class BrokenStack:
+        async def aclose(self):
+            raise RuntimeError("管道已断开")
+
+    server._stack = BrokenStack()
+    asyncio.run(server.reset())  # 不应抛异常
+    assert server._stack is None
+
+
+def test_server_process_shutdown_stops_running_loop(monkeypatch):
+    from agent.mcp_client import _ServerProcess
+
+    server = _ServerProcess("x")
+    stopped: list[bool] = []
+
+    class Loop:
+        def is_running(self) -> bool:
+            return True
+
+        def call_soon_threadsafe(self, _fn) -> None:
+            stopped.append(True)
+
+        def stop(self) -> None:
+            pass
+
+    server._loop = Loop()
+    _stub_reset_scheduler(monkeypatch, "agent.mcp_client")
+
+    server.shutdown()
+
+    assert server._loop is None
+    assert stopped == [True]
+
+
+def test_server_process_shutdown_swallows_reset_failure(monkeypatch):
+    """退出时 reset 超时或失败不能阻塞进程退出。"""
+    from agent.mcp_client import _ServerProcess
+
+    server = _ServerProcess("x")
+    stopped: list[bool] = []
+
+    class Loop:
+        def is_running(self) -> bool:
+            return True
+
+        def call_soon_threadsafe(self, _fn) -> None:
+            stopped.append(True)
+
+        def stop(self) -> None:
+            pass
+
+    server._loop = Loop()
+    _stub_reset_scheduler(monkeypatch, "agent.mcp_client", error=RuntimeError("reset 失败"))
+
+    server.shutdown()
+
+    assert server._loop is None
+    assert stopped == [True]
+
+
+def test_server_process_shutdown_without_loop_is_noop():
+    from agent.mcp_client import _ServerProcess
+
+    server = _ServerProcess("x")
+    server.shutdown()  # 从未启动过：直接返回
+    assert server._loop is None
