@@ -92,6 +92,7 @@
 | 18 | 2026-12-15 | V2.2 | 补齐后端降级分支用例：历史报告/删除的存储故障 503、报告渲染失败 502、会话恢复时读状态/读日志失败与容量满 503、删除会话清理失败；用例 396 条、覆盖率 94%，`interview_api.py` 语句覆盖率 100% | 苏炜康 |
 | 19 | 2026-12-16 | V2.3 | 继续补齐 P0 自动化用例：PDF 报告渲染失败 502、MCP 子进程崩溃后重置重试与退出清理、编排器重试/交叉拷问兜底、预取出题取消与题库降级；用例 412 条、覆盖率 95% | 苏炜康 |
 | 20 | 2026-12-16 | V2.4 | 补 P1 用例：限流桶触顶清理与保留条件、MCP 工具包装层全部方法的参数编码（JSON/Base64/纯文本解码）；`agent/tools.py` 与 `agent/ratelimit.py` 语句覆盖率均达 100%，用例 420 条 | 苏炜康 |
+| 21 | 2026-12-16 | V2.5 | 补 P2 用例：存储重试/空状态边界、观测日志恢复与清空、JSON 截断修复边角、文档编码兜底、界面层降级渲染（复盘缺结论、导出失败、后台空分区、配置缺失）；`ui/` 全部模块与 `agent/store.py`、`agent/telemetry.py`、`agent/llm.py`、`mcp_server/document.py` 语句覆盖率 100%，用例 463 条、总覆盖率 99% | 苏炜康 |
 
 ---
 
@@ -452,7 +453,7 @@
 - 界面流程使用 Streamlit `AppTest` 端到端验证；Vue 主流程另有 10 条 Playwright 浏览器用例（`slow`，默认跳过）。
 - **验收**：`pytest` 全绿，`slow` 用例默认跳过；PDF 导出测试断言文件头为 `%PDF-` 且以 `%%EOF` 结尾；
   `push` 与 `pull_request` 到 `main` 时由 GitHub Actions 自动执行同一套测试
-  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **95%**（420 条默认用例，3493 条语句，未覆盖 173 条）。
+  （`.github/workflows/ci.yml`），语句覆盖率不低于基线 **99%**（463 条默认用例，3493 条语句，未覆盖 36 条）。
   测试通过 `tests/conftest.py` 的自动 fixture 使用内存存储与假 ASR，CI 不连接真实 Turso 或讯飞。
 
 #### N5 性能
@@ -765,7 +766,7 @@
 | N1 | `agent/config.py` | `tests/integration/test_app_flow.py` |
 | N2 | `agent/tools.py` | `tests/integration/test_mcp_server.py` |
 | N3 | `agent/llm.py`、`ui/front.py`、`ui/interview.py` | `tests/unit/test_llm_parse.py`、`tests/integration/test_app_flow.py` |
-| N4 | `tests/`（**420 个默认用例 + 11 条 `slow`**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 95% |
+| N4 | `tests/`（**463 个默认用例 + 11 条 `slow`**）+ `.github/workflows/ci.yml` | 全部测试即本需求的验收；CI 每次 push 自动执行，覆盖率基线 99% |
 | N5 | `agent/orchestrator.py`（打分与出题并行、作答期间预取） | `tests/unit/test_prefetch.py`；云端实测见 `docs/stability-check.md` §3 V5 |
 | N6 | `mcp_server/sandbox.py` | `tests/unit/test_toolkit.py` |
 | N7 | `agent/llm.py`、`agent/prompts/` | `tests/unit/test_llm_parse.py` |

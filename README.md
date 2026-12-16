@@ -218,23 +218,23 @@ pytest tests/browser -m slow
 覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，以及历史统计/筛选/分页、
 存储降级与构建期口令，全程不访问真实大模型。
 
-当前 **420 passed / 11 deselected**（10 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **95%**（3493 条语句，未覆盖 173 条；统计范围
+当前 **463 passed / 11 deselected**（10 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **99%**（3493 条语句，未覆盖 36 条；统计范围
 `agent` / `mcp_server` / `ui` / `interview_api.py`）。Beta 新增的 `agent/store.py` 与
 `agent/asr_xfyun.py` 均有独立单元测试，网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
 | 模块 | 覆盖率 | 说明 |
 | --- | --- | --- |
 | `agent/orchestrator.py` | 97% | 状态机主路径与失败分支 |
-| `agent/telemetry.py` | 92% | 观测层：调用计数、耗时、失败标记与事件上限 |
-| `agent/store.py` | 99% | Turso pipeline、内存存储与历史聚合 |
-| `agent/asr_xfyun.py` | 98% | 讯飞签名、分帧与错误码映射 |
+| `agent/telemetry.py` | 100% | 观测层：调用计数、耗时、日志恢复与事件上限 |
+| `agent/store.py` | 100% | Turso pipeline、内存存储与历史聚合 |
+| `agent/asr_xfyun.py` | 100% | 讯飞签名、分帧与错误码映射 |
 | `mcp_server/pdf_report.py` | 95% | 含字体未内嵌时的回退分支 |
 | `mcp_server/toolkit.py` | 95% | 缺口匹配、抽题、评分聚合 |
-| `ui/` | 78–100% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
-| `ui/components.py` | 97% | 步骤条、统计卡、题卡、轮次卡等纯函数组件 |
-| `ui/interview.py` | 92% | 录入、作答、追问与已答题翻页 |
-| `ui/report.py` | 83% | 报告渲染、交叉拷问与导出文件名 |
-| `ui/admin.py` | 78% | 只读后台四个标签页；会话态概览分支未铺满 |
+| `ui/` | 100% | 页面渲染、下载按钮、HTML 组件与页面外壳 |
+| `ui/components.py` | 100% | 步骤条、统计卡、题卡、轮次卡等纯函数组件 |
+| `ui/interview.py` | 100% | 录入、作答、追问与已答题翻页 |
+| `ui/report.py` | 100% | 报告渲染、交叉拷问与导出文件名 |
+| `ui/admin.py` | 100% | 只读后台四个标签页与会话态概览 |
 | `mcp_server/interview_server.py` | 98% | 工具注册与调用；子进程专属分支不计入 |
 | `agent/voice.py` | 100% | 语音能力的装配入口：按配置在 `NoopASR` 与讯飞实现之间切换 |
 

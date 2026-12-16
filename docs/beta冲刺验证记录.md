@@ -14,9 +14,9 @@
 
 | 指标 | Alpha 基线 | Beta 当前 |
 | --- | --- | --- |
-| 通过用例 | 212 | **420** |
+| 通过用例 | 212 | **463** |
 | 跳过（slow） | 1 | 9 |
-| 语句覆盖率 | 86% | **95%**（3493 条语句，未覆盖 173 条） |
+| 语句覆盖率 | 86% | **99%**（3493 条语句，未覆盖 36 条） |
 
 Beta 新增的测试模块：
 
@@ -26,6 +26,7 @@ Beta 新增的测试模块：
 | `tests/unit/test_store.py` | `agent/store.py` | Turso pipeline 请求形状、HTTP/网络错误转 `StoreError`、建表只执行一次、内存存储 upsert 与排序 |
 | `tests/unit/test_config.py` | `VoiceConfig` / `StoreConfig` / 访问口令 | 占位符不算已配置、总开关、Turso 缺一不可 |
 | `tests/unit/test_ratelimit.py` | `agent/ratelimit.py` | 令牌桶窗口、突发上限、拒绝分支与空闲桶清理 |
+| `tests/integration/test_report_page.py` | 复盘页与面试主体渲染 | 缺文字结论时的降级提示、导出失败与未内嵌字体提示、报告阶段不再渲染答题区 |
 | `tests/integration/test_interview_api.py` | `/api/asr`、`/api/history*`、`/api/stats`、`/api/config` | 未配置返回 503、非二进制 415、识别失败 422、历史分页/详情/导出/删除、统计降级、导出/删除的存储故障 503、渲染失败 502、会话恢复降级 404、口令与限流 |
 | `tests/browser/test_smoke.py` | 真实 Vue 构建 + 本地 uvicorn | 三视图切换、示例填充、6 轮作答、复盘报告、再面一次；历史统计/筛选/分页、存储降级与构建期口令（`slow`，默认跳过） |
 
@@ -107,7 +108,7 @@ TURSO_AUTH_TOKEN=<REDACTED:credential>
 
 按 `docs/测试截图/README.md` 的命名规范存放，Beta 需要新增：
 
-1. `beta-pytest.png`：`pytest` 末行 `420 passed, 11 deselected` 与覆盖率表
+1. `beta-pytest.png`：`pytest` 末行 `463 passed, 11 deselected` 与覆盖率表
 2. `beta-store.png`：`/api/history` 返回真实记录的截图
 3. `beta-voice-record.png`：录音中按钮显示计时
 4. `beta-voice-result.png`：识别文本已回填到回答框
