@@ -82,3 +82,10 @@ def test_turn_card_renders_score_and_dimensions():
     assert "4 / 5" in html
     assert "表达 · 4 / 5" in html
     assert "结构清晰" in html
+
+
+def test_section_and_note_render_markup():
+    assert components.section("标题", "<span>x</span>") == (
+        '<div class="ms-section">标题<span>x</span></div>'
+    )
+    assert components.note("暂无记录") == '<div class="ms-note">暂无记录</div>'

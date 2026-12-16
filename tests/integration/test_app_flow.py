@@ -341,3 +341,166 @@ def test_system_feedback_answer_is_rejected_without_scoring(app: AppTest):
     assert len(session.turns) == 0
     assert session.slot_index == 0
     assert any("系统问题" in w.value for w in app.warning)
+
+
+# ---------------------------------------------------------------- 配置与失败分支
+
+
+def _start_interview(page: AppTest) -> None:
+    page.text_area(key="resume_text").set_value(RESUME_TEXT)
+    page.text_area(key="jd_text").set_value(JD_TEXT)
+    page.run()
+    _button(page, "开始面试").click()
+    page.run()
+
+
+def test_missing_api_key_shows_actionable_error(app: AppTest, monkeypatch):
+    monkeypatch.setattr(
+        "agent.config.load_config",
+        lambda: LLMConfig(base_url="https://example.invalid", api_key="", model="fake"),
+    )
+    _start_interview(app)
+
+    assert any("未配置大模型" in error.value for error in app.error)
+    assert "session" not in app.session_state
+
+
+def test_llm_init_failure_is_shown_as_error(app: AppTest, monkeypatch):
+    from agent.llm import LLMError
+
+    def failing(_config):
+        raise LLMError("未配置大模型：请复制 .env.example 为 .env")
+
+    monkeypatch.setattr("agent.llm.LLMClient", failing)
+    _start_interview(app)
+
+    assert any("未配置大模型" in error.value for error in app.error)
+    assert "session" not in app.session_state
+
+
+def test_start_failure_keeps_user_on_setup(app: AppTest, monkeypatch):
+    class FailingClient(FakeClient):
+        def chat_json(self, messages, schema, **kwargs):
+            raise RuntimeError("模型挂了")
+
+    monkeypatch.setattr("agent.llm.LLMClient", FailingClient)
+    _start_interview(app)
+
+    assert not app.exception, [e.value for e in app.exception]
+    # 失败后不能把半成品会话留在状态里；页面回到录入态重新开始。
+    assert "session" not in app.session_state
+    assert app.text_area(key="resume_text").value
+
+
+def test_industry_and_upload_widgets_degrade_without_tools(app: AppTest, monkeypatch):
+    """工具层不可用时，行业下拉退化为「自动」，也不显示上传入口。"""
+    if "industries" in app.session_state:
+        del app.session_state["industries"]
+
+    def boom(_config):
+        raise RuntimeError("工具层不可用")
+
+    monkeypatch.setattr("agent.tools.open_tools", boom)
+    app.run()
+
+    assert not app.exception, [e.value for e in app.exception]
+    assert list(app.selectbox(key="industry").options) == ["自动", "通用"]
+    assert app.file_uploader == []
+
+
+def test_upload_widget_hidden_without_api_key(app: AppTest, monkeypatch):
+    monkeypatch.setattr(
+        "agent.config.load_config",
+        lambda: LLMConfig(base_url="https://example.invalid", api_key="", model="fake"),
+    )
+    app.run()
+
+    assert app.file_uploader == []
+
+
+def _finish_interview(page: AppTest) -> None:
+    _start_interview(page)
+    for _ in range(12):
+        session = page.session_state["session"]
+        if session.phase.value in {"done", "report"}:
+            return
+        page.text_area(key=f"answer_input_{len(session.turns)}").set_value(
+            "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。"
+        )
+        _button(page, "提交回答").click()
+        page.run()
+        assert not page.exception, [e.value for e in page.exception]
+    raise AssertionError("面试没有走到复盘阶段")
+
+
+def test_regenerate_narrative_button_reruns_report(app: AppTest):
+    _finish_interview(app)
+    session = app.session_state["session"]
+    assert session.narrative
+
+    session.narrative = {}
+    app.run()
+    _button(app, "重新生成复盘结论").click()
+    app.run()
+
+    assert not app.exception, [e.value for e in app.exception]
+    assert app.session_state["session"].narrative["action_plan"]
+
+
+def test_answer_failure_shows_error_and_retry_button(app: AppTest, monkeypatch):
+    _start_interview(app)
+
+    from agent.orchestrator import Orchestrator
+
+    def failing(_self, session, _answer):
+        session.current_question = None
+        session.error = "模型暂时不可用"
+        return session
+
+    monkeypatch.setattr(Orchestrator, "answer", failing)
+
+    session = app.session_state["session"]
+    app.text_area(key=f"answer_input_{len(session.turns)}").set_value(
+        "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。"
+    )
+    _button(app, "提交回答").click()
+    app.run()
+
+    assert any("模型暂时不可用" in error.value for error in app.error)
+    assert any("没有拿到下一题" in warning.value for warning in app.warning)
+
+    _button(app, "重试当前步骤").click()
+    app.run()
+
+    assert not app.exception, [e.value for e in app.exception]
+    retried = app.session_state["session"]
+    assert retried.error == ""
+    assert retried.current_question is not None
+
+
+def test_answer_failure_with_question_still_shows_error(app: AppTest, monkeypatch):
+    _start_interview(app)
+
+    from agent.orchestrator import Orchestrator
+
+    def failing(_self, session, _answer):
+        session.error = "这一轮打分失败"
+        return session
+
+    monkeypatch.setattr(Orchestrator, "answer", failing)
+
+    session = app.session_state["session"]
+    app.text_area(key=f"answer_input_{len(session.turns)}").set_value(
+        "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。"
+    )
+    _button(app, "提交回答").click()
+    app.run()
+
+    assert any("这一轮打分失败" in error.value for error in app.error)
+    assert app.session_state["session"].current_question is not None
+
+
+def test_persist_ignores_missing_session():
+    import ui.front
+
+    assert ui.front._persist(None) is None

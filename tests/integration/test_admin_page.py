@@ -302,3 +302,112 @@ def test_nav_uses_session_state(admin: AppTest):
     assert page.session_state["admin_tab"] == "logs"
     page = _open(page, "overview")
     assert page.session_state["admin_tab"] == "overview"
+
+
+# ---------------------------------------------------------------- 概览降级分支
+
+
+def _session_with_one_turn():
+    from agent.orchestrator import InterviewConfig, Orchestrator
+    from agent.tools import LocalTools
+    from tests.conftest import JD_TEXT, RESUME_TEXT, build_fake_llm
+
+    orchestrator = Orchestrator(build_fake_llm(), LocalTools(), InterviewConfig())
+    session = orchestrator.start(RESUME_TEXT, JD_TEXT, "后端开发实习生")
+    return orchestrator.answer(session, "我用唯一索引保证幂等，压测 QPS 从 200 提到 900。")
+
+
+def test_overview_renders_current_session_detail(admin: AppTest):
+    session = _session_with_one_turn()
+    session.report_data = {
+        "overall_score": 4.2,
+        "verdict": "基本达标",
+        "dimensions": {"系统设计": 4.0},
+    }
+    admin.session_state["session"] = session
+    admin.run()
+
+    assert not admin.exception, [e.value for e in admin.exception]
+    html = _page_html(admin)
+    assert "当前加权总分" in html
+    assert "最终总分" in html
+    assert "逐题得分" in html
+    assert "系统设计" in html
+
+
+def test_overview_notes_history_read_failure(admin: AppTest):
+    class _BrokenStore:
+        name = "memory"
+
+        def history(self, _limit: int = 10):
+            raise RuntimeError("存储故障")
+
+    admin.session_state["store"] = _BrokenStore()
+    admin.run()
+
+    assert not admin.exception, [e.value for e in admin.exception]
+    assert "历史记录读取失败" in _page_html(admin)
+
+
+def test_overview_notes_missing_persistence(admin: AppTest):
+    from agent.store import NullStore
+
+    admin.session_state["store"] = NullStore()
+    admin.run()
+
+    assert not admin.exception, [e.value for e in admin.exception]
+    assert "未配置持久化存储" in _page_html(admin)
+
+
+def test_overview_notes_empty_sections(admin: AppTest):
+    """没有作答、没有报告维度、也没有历史记录时，各分区给出占位文案而不是空白。"""
+    from agent.orchestrator import InterviewSession
+    from agent.store import MemoryStore
+
+    admin.session_state["session"] = InterviewSession()
+    admin.session_state["store"] = MemoryStore()
+    admin.run()
+
+    assert not admin.exception, [e.value for e in admin.exception]
+    html = _page_html(admin)
+    assert "面试结束后这里显示" in html
+    assert "尚无作答记录" in html
+    assert "还没有历史记录" in html
+
+
+def test_admin_helpers_cover_display_edges(monkeypatch):
+    from pathlib import Path
+
+    from agent.state import Phase
+    from ui.admin import (
+        _aggregate,
+        _level,
+        _phase_label,
+        _provider_of,
+        _short_time,
+        _tool_count,
+        mask_key,
+    )
+
+    assert mask_key("") == "未配置"
+    assert mask_key("short") == "sk-****"
+    assert mask_key("abcdefghijkl") == "abc****ijkl"
+    assert _provider_of("https://unknown.example/v1") == "自定义"
+
+    from agent.config import PROVIDERS
+
+    provider, preset = next(iter(PROVIDERS.items()))
+    assert _provider_of(preset["base_url"]) == provider
+
+    monkeypatch.setattr(Path, "read_text", lambda *_a, **_k: (_ for _ in ()).throw(OSError()))
+    assert _tool_count() == 0
+
+    assert _phase_label(None) == "未开始"
+    assert _phase_label(Phase.REPORT) == "已出报告"
+    assert _short_time(None) == "—"
+    assert [_level(score) for score in (4.5, 3.0, 2.1, 1.0)] == ["优秀", "达标", "偏弱", "不足"]
+
+    session = _session_with_one_turn()
+    aggregate = _aggregate(session.turn_records(), session.weights())
+    assert 0 <= aggregate["overall_score"] <= 5
+    assert aggregate["verdict"]
