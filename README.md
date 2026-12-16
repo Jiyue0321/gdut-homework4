@@ -218,7 +218,7 @@ pytest tests/browser -m slow
 覆盖三视图切换、示例填充、6 轮作答、复盘报告与「再面一次」，以及历史统计/筛选/分页、
 存储降级与构建期口令，全程不访问真实大模型。
 
-当前 **412 passed / 11 deselected**（10 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **95%**（3493 条语句，未覆盖 186 条；统计范围
+当前 **420 passed / 11 deselected**（10 条浏览器用例与 1 条真实模型冒烟默认跳过），语句覆盖率 **95%**（3493 条语句，未覆盖 173 条；统计范围
 `agent` / `mcp_server` / `ui` / `interview_api.py`）。Beta 新增的 `agent/store.py` 与
 `agent/asr_xfyun.py` 均有独立单元测试，网络交互全部打桩，CI 不会连接真实 Turso 或讯飞。
 
