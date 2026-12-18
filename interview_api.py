@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from agent import intent, prompts
 from agent.asr_xfyun import ASRError
 from agent.asr_xfyun import MAX_AUDIO_BYTES as ASR_MAX_BYTES
+from agent.asr_xfyun import MAX_SECONDS as ASR_MAX_SECONDS
 from agent.config import (
     PROVIDERS,
     load_access_config,
@@ -538,7 +539,7 @@ def create_app(
         buffer = bytearray()
         async for chunk in request.stream():
             if len(buffer) + len(chunk) > ASR_MAX_BYTES:
-                raise HTTPException(413, "录音不能超过 60 秒。")
+                raise HTTPException(413, f"录音不能超过 {ASR_MAX_SECONDS} 秒。")
             buffer.extend(chunk)
         try:
             text = await run_in_threadpool(build_asr(voice).transcribe, bytes(buffer))

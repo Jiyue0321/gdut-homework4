@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.asr_xfyun import ASRError, MAX_AUDIO_BYTES, build_url, split_frames
+from agent.asr_xfyun import ASRError, MAX_AUDIO_BYTES, MAX_SECONDS, build_url, split_frames
 from agent.config import load_voice_config
 
 KEY_FIELD = "api" + "_key"
@@ -53,7 +53,7 @@ def main() -> int:
 
     data = strip_wav_head(Path(args.file).read_bytes())
     if len(data) > MAX_AUDIO_BYTES:
-        print(f"[fail] 音频超过 {MAX_AUDIO_BYTES} 字节（60 秒上限）。")
+        print(f"[fail] 音频超过 {MAX_AUDIO_BYTES} 字节（{MAX_SECONDS} 秒上限）。")
         return 1
     print(f"audio_bytes={len(data)} frames={len(list(split_frames(data)))}")
 

@@ -11,9 +11,12 @@ import pytest
 from agent.asr_xfyun import (
     ASRError,
     MAX_AUDIO_BYTES,
+    MAX_SECONDS,
+    SEGMENT_BYTES,
     XfyunASR,
     build_url,
     split_frames,
+    split_segments,
 )
 from agent.config import VoiceConfig
 from agent.voice import NoopASR, NoopTTS, build_asr, describe
@@ -104,8 +107,41 @@ def test_transcribe_rejects_empty_and_oversized_audio():
     asr = XfyunASR(APP, KEY, SECRET, interval=0)
     with pytest.raises(ASRError, match="没有收到录音"):
         asr.transcribe(b"")
-    with pytest.raises(ASRError, match="超过 60 秒"):
+    with pytest.raises(ASRError, match=f"超过 {MAX_SECONDS} 秒"):
         asr.transcribe(b"\x00" * (MAX_AUDIO_BYTES + 2))
+
+
+def test_split_segments_keeps_every_piece_under_vendor_limit():
+    audio = b"\x00\x00" * (16000 * 120)  # 120 秒
+    segments = list(split_segments(audio))
+
+    assert len(segments) == 3  # 55 + 55 + 10 秒
+    assert all(0 < len(segment) <= SEGMENT_BYTES for segment in segments)
+    assert b"".join(segments) == audio
+
+
+def test_transcribe_recognizes_long_audio_in_segments(monkeypatch):
+    sockets = iter([
+        FakeSocket([result(["第一段"])]),
+        FakeSocket([result(["第二段"])]),
+    ])
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: next(sockets))
+    asr = XfyunASR(APP, KEY, SECRET, interval=0)
+
+    audio = b"\x00\x00" * (SEGMENT_BYTES // 2 + 2000)
+    assert asr.transcribe(audio) == "第一段第二段"
+
+
+def test_transcribe_skips_silent_segment(monkeypatch):
+    sockets = iter([
+        FakeSocket([result(["第一段"])]),
+        FakeSocket([result([])]),
+    ])
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **k: next(sockets))
+    asr = XfyunASR(APP, KEY, SECRET, interval=0)
+
+    audio = b"\x00\x00" * (SEGMENT_BYTES // 2 + 2000)
+    assert asr.transcribe(audio) == "第一段"
 
 
 def test_transcribe_streams_and_joins_words(monkeypatch):

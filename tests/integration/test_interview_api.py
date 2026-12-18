@@ -414,7 +414,7 @@ def test_asr_rejects_oversized_audio(monkeypatch, api_client):
         headers={"Content-Type": "application/octet-stream"},
     )
     assert response.status_code == 413
-    assert "60 秒" in response.json()["detail"]
+    assert "180 秒" in response.json()["detail"]
 
 
 def test_document_extract_rejects_wrong_content_type(api_client):

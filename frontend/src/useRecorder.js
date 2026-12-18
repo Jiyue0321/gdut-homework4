@@ -2,7 +2,8 @@ import { onUnmounted, ref } from 'vue'
 import { api } from './api.js'
 
 const TARGET_RATE = 16000
-const MAX_SECONDS = 60
+// 页面允许录 3 分钟；讯飞单次会话最多 60 秒，长录音由服务端分段识别。
+const MAX_SECONDS = 180
 
 function pickMimeType() {
   const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
