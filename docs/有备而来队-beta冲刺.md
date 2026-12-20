@@ -22,15 +22,15 @@
 2. **开始面试。** 阅读题目或点击朗读，用键盘作答，或录音后编辑转写文本再提交。Beta 版单次录音上限为 180 秒。
 3. **查看复盘。** 对照岗位要求、简历评估和面试实测，展开逐题作答、评分依据和评语，下载 PDF 或 Markdown 报告。配置持久化后，可回到历史记录查看与导出已完成的练习。
 
-![图 1　技术面试官顺着候选人提到的复合索引继续追问](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/follow-up.png)
+![图 1　技术面试官顺着候选人提到的复合索引继续追问](https://img2024.cnblogs.com/blog/3850628/202612/3850628-20261220121855050-1316590267.png)
 
 图 1 取自 12 月 18 日的试用。面试官沿着原回答里的索引调整继续问 `EXPLAIN` 证据和旧查询的处理方式。回答框已填入文字，可以在提交前校正转写误差。
 
-![图 2　能力差距雷达与三位面试官对同一回答的评分和评语](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/cross-exam.png)
+![图 2　能力差距雷达与三位面试官对同一回答的评分和评语](https://img2024.cnblogs.com/blog/3850628/202612/3850628-20261220121838300-979299680.png)
 
 图 2 把岗位要求、简历评估和面试实测放在同一张雷达图里。右边展示三个视角对同一题的反馈，用户可以看出扣分来自表达结构、技术细节还是论据不足。
 
-![图 3　可执行的行动清单、参考答案与逐题复盘](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/report.png)
+![图 3　可执行的行动清单、参考答案与逐题复盘](https://img2024.cnblogs.com/blog/3850628/202612/3850628-20261220121914418-1124420034.png)
 
 图 3 的行动清单把“技术细节不够”落到具体练习，例如用 `EXPLAIN` 比较慢 SQL 的执行计划，记录变更前后的指标，并准备索引回滚方案。图中分数和评语属于该次练习。报告中的参考数据用于说明回答结构，练习时应换成自己验证过的数值。
 
@@ -67,9 +67,9 @@
 
 以上五个文件合计 **138 项单元测试通过**。默认 Python 回归共 **466 项通过、11 项慢测试被筛除**，语句覆盖率为 **99%**（共 3,526 条语句，38 条未覆盖）。Alpha 的阶段记录为 212 项通过、86% 覆盖率。单独运行的 **10 项 Playwright 浏览器测试全部通过**。复跑基于 Beta 主分支提交 [`bb250a1`](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a19d6afe16749a7abb2875b8412aed88df3)。
 
-![图 4　五个关键模块共 138 项单元测试通过](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/unit-tests.png)
+![图 4　五个关键模块共 138 项单元测试通过](https://img2024.cnblogs.com/blog/3850628/202612/3850628-20261220121920843-752450847.png)
 
-![图 5　默认 Python 回归、语句覆盖率及独立浏览器测试](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/regression.png)
+![图 5　默认 Python 回归、语句覆盖率及独立浏览器测试](https://img2024.cnblogs.com/blog/3850628/202612/3850628-20261220121907626-353602704.png)
 
 ## 四、团队协作记录
 
@@ -80,7 +80,7 @@
 | 12 月 7–8 日 | 后端和前端先打通录音、转写回填及题目朗读，再按固定样例复现等待和静音问题。 | [录音与朗读前端](https://github.com/Jiyue0321/gdut-homework4/commit/4e0ceba) · [去除实时回放等待](https://github.com/Jiyue0321/gdut-homework4/commit/3c72d28) |
 | 12 月 9–14 日 | 后端推进会话恢复、批量写入和历史接口，前端依次接入统计、历史列表、访问口令、重连及存储失败提示。 | [会话恢复提交](https://github.com/Jiyue0321/gdut-homework4/commit/242108c) · [前后端联调提交](https://github.com/Jiyue0321/gdut-homework4/commit/678f63a) |
 | 12 月 15–16 日 | 把前端筛选、分页、导出和降级行为变成回归用例，在 CI 中新增浏览器任务，补测存储、文档和报告等失败分支。 | [浏览器 CI 提交](https://github.com/Jiyue0321/gdut-homework4/commit/f18d667) · [失败分支测试](https://github.com/Jiyue0321/gdut-homework4/commit/d89cb01) |
-| 12 月 18 日 | 收尾长语音能力，留存作答、追问、交叉拷问和复盘等界面截图，按“同一份示例材料走完整场面试”的顺序组织发布会素材。 | [长音频提交](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a1) · [Beta 界面与测试截图](https://github.com/Jiyue0321/gdut-homework4/tree/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots) |
+| 12 月 18 日 | 收尾长语音能力，留存作答、追问、交叉拷问和复盘等界面截图，按“同一份示例材料走完整场面试”的顺序组织发布会素材。 | [长音频提交](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a1) · 界面与测试截图见图 1–5 |
 
 ### 苏炜康｜后端与部署
 
