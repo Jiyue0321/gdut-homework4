@@ -22,15 +22,15 @@
 2. **开始面试。** 阅读题目或点击朗读，用键盘作答，或录音后编辑转写文本再提交。Beta 版单次录音上限为 180 秒。
 3. **查看复盘。** 对照岗位要求、简历评估和面试实测，展开逐题作答、评分依据和评语，下载 PDF 或 Markdown 报告。配置持久化后，可回到历史记录查看与导出已完成的练习。
 
-![图 1　技术面试官顺着候选人提到的复合索引继续追问](beta-screenshots/follow-up.png)
+![图 1　技术面试官顺着候选人提到的复合索引继续追问](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/follow-up.png)
 
 图 1 取自 12 月 18 日的试用。面试官沿着原回答里的索引调整继续问 `EXPLAIN` 证据和旧查询的处理方式。回答框已填入文字，可以在提交前校正转写误差。
 
-![图 2　能力差距雷达与三位面试官对同一回答的评分和评语](beta-screenshots/cross-exam.png)
+![图 2　能力差距雷达与三位面试官对同一回答的评分和评语](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/cross-exam.png)
 
 图 2 把岗位要求、简历评估和面试实测放在同一张雷达图里。右边展示三个视角对同一题的反馈，用户可以看出扣分来自表达结构、技术细节还是论据不足。
 
-![图 3　可执行的行动清单、参考答案与逐题复盘](beta-screenshots/report.png)
+![图 3　可执行的行动清单、参考答案与逐题复盘](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/report.png)
 
 图 3 的行动清单把“技术细节不够”落到具体练习，例如用 `EXPLAIN` 比较慢 SQL 的执行计划，记录变更前后的指标，并准备索引回滚方案。图中分数和评语属于该次练习。报告中的参考数据用于说明回答结构，练习时应换成自己验证过的数值。
 
@@ -41,20 +41,20 @@
 - **问题。** Alpha 主要依赖文字输入，练不到现场开口的节奏。Beta 接入口述后，停顿时偶尔触发连接超时，长回答录完后还可能要等接近录音时长才出字。
 - **探索。** 起初怀疑网络和第三方识别耗时，团队用同一段 5.44 秒样例，分别测量连接、发送和收尾。发送阶段耗时接近原音频时长。检查后发现，音频已经录完，客户端仍每发一帧就等 40 毫秒，等于按原速度重放了一遍。静音超时则来自发一帧就等一次回包，识别服务在静音时未必返回结果，后续音频就发不出去。
 - **解决。** 改为把本段音频连续推完后再收结果，取消已录音频默认的帧间等待。冲刺后期又把前端录音上限提到 180 秒，服务端把长音频切成低于单次识别上限的多段，尽量从较安静的位置切分，再按顺序合并结果。
-- **验证。** 冲刺中的对照实验里，同一段 5.44 秒样例从 **6.77 秒降到 1.27 秒**，识别文本一致。27.19 秒的拼接样例从 **29.21 秒降到 2.36 秒**。这两组是直接调用识别模块的计时。长音频切分、静音片段和结果拼接有独立单元测试，接近三分钟的真人录音还需要分浏览器、口音和网络条件补测。[语音性能复盘](beta冲刺复盘.md) · [长音频实现与用例](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a19d6afe16749a7abb2875b8412aed88df3)
+- **验证。** 冲刺中的对照实验里，同一段 5.44 秒样例从 **6.77 秒降到 1.27 秒**，识别文本一致。27.19 秒的拼接样例从 **29.21 秒降到 2.36 秒**。这两组是直接调用识别模块的计时。长音频切分、静音片段和结果拼接有独立单元测试，接近三分钟的真人录音还需要分浏览器、口音和网络条件补测。[语音性能复盘](https://github.com/Jiyue0321/gdut-homework4/blob/bb250a19d6afe16749a7abb2875b8412aed88df3/docs/beta%E5%86%B2%E5%88%BA%E5%A4%8D%E7%9B%98.md) · [长音频实现与用例](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a19d6afe16749a7abb2875b8412aed88df3)
 
 ### 2. 一场面试结束后，数据很难回看，服务重启也可能丢进度
 
 - **问题。** Alpha 的后台主要展示当前会话。换一场、服务重启或会话被回收后，就难以继续作答或复盘。接入存储后还发现，每轮重写所有历史答案会放大请求量，中途失败也可能留下不完整的记录。
 - **探索。** 先用缺陷清单逐项梳理“要保存什么”和“恢复时必须读回什么”，把摘要、逐题作答、会话状态和调用日志拆开。部署采用 Turso 的 HTTP 接口，避免依赖云端本地文件系统，也能在同一次请求里提交一组相关写入。
 - **解决。** 保存时批量提交摘要、状态和新增轮次，内存找不到会话时用已保存的状态恢复；写入失败时提示用户，再继续本轮练习。Vue 后台接入统计、历史分页、行业与阶段筛选、详情、报告导出和删除。跨进程恢复需要启用持久化存储，公开演示使用示例材料。
-- **验证。** 单元测试断言事务请求形状、只写新增轮次和失败后的重试行为，接口集成测试覆盖恢复、历史和错误反馈。浏览器还检查删除末页唯一记录后自动回到上一页。[后端缺陷清单](后端缺陷清单.md) · [前端联调提交](https://github.com/Jiyue0321/gdut-homework4/commit/678f63a)
+- **验证。** 单元测试断言事务请求形状、只写新增轮次和失败后的重试行为，接口集成测试覆盖恢复、历史和错误反馈。浏览器还检查删除末页唯一记录后自动回到上一页。[后端缺陷清单](https://github.com/Jiyue0321/gdut-homework4/blob/bb250a19d6afe16749a7abb2875b8412aed88df3/docs/%E5%90%8E%E7%AB%AF%E7%BC%BA%E9%99%B7%E6%B8%85%E5%8D%95.md) · [前端联调提交](https://github.com/Jiyue0321/gdut-homework4/commit/678f63a)
 
 ### 3. 接口通过了，仍可能有前端交互或部署问题
 
 - **问题。** Alpha 的 Python 测试能验证状态与接口，Vue 的页面切换、作答和下载更多依赖人工走查。Beta 早期也曾出现本地代码有语音按钮，线上仍在运行旧构建的情况。
 - **探索。** 把验收拆成三层。评分、存储与语音分帧用单元测试，接口状态码与异常提示用集成测试，用户从录入到报告的操作用浏览器测试。
-- **解决。** 用 Playwright 打开实际构建出的 Vue 应用，由本地 FastAPI 提供接口，再把模型和数据库换成固定响应与内存存储。之后在 GitHub Actions 中增设浏览器任务，覆盖六道主问题作答、报告下载、历史分页和筛选、访问口令、重连、文件导入与后台深链接。发布会前仍要用实际地址和现场设备检查麦克风、服务预热与报告下载。[自动化测试操作指南](自动化测试操作指南.md) · [CI 配置](https://github.com/Jiyue0321/gdut-homework4/blob/main/.github/workflows/ci.yml)
+- **解决。** 用 Playwright 打开实际构建出的 Vue 应用，由本地 FastAPI 提供接口，再把模型和数据库换成固定响应与内存存储。之后在 GitHub Actions 中增设浏览器任务，覆盖六道主问题作答、报告下载、历史分页和筛选、访问口令、重连、文件导入与后台深链接。发布会前仍要用实际地址和现场设备检查麦克风、服务预热与报告下载。[自动化测试操作指南](https://github.com/Jiyue0321/gdut-homework4/blob/bb250a19d6afe16749a7abb2875b8412aed88df3/docs/%E8%87%AA%E5%8A%A8%E5%8C%96%E6%B5%8B%E8%AF%95%E6%93%8D%E4%BD%9C%E6%8C%87%E5%8D%97.md) · [CI 配置](https://github.com/Jiyue0321/gdut-homework4/blob/main/.github/workflows/ci.yml)
 
 ## 三、关键模块的自动化单元测试
 
@@ -67,9 +67,9 @@
 
 以上五个文件合计 **138 项单元测试通过**。默认 Python 回归共 **466 项通过、11 项慢测试被筛除**，语句覆盖率为 **99%**（共 3,526 条语句，38 条未覆盖）。Alpha 的阶段记录为 212 项通过、86% 覆盖率。单独运行的 **10 项 Playwright 浏览器测试全部通过**。复跑基于 Beta 主分支提交 [`bb250a1`](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a19d6afe16749a7abb2875b8412aed88df3)。
 
-![图 4　五个关键模块共 138 项单元测试通过](beta-screenshots/unit-tests.png)
+![图 4　五个关键模块共 138 项单元测试通过](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/unit-tests.png)
 
-![图 5　默认 Python 回归、语句覆盖率及独立浏览器测试](beta-screenshots/regression.png)
+![图 5　默认 Python 回归、语句覆盖率及独立浏览器测试](https://raw.githubusercontent.com/Jiyue0321/gdut-homework4/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots/regression.png)
 
 ## 四、团队协作记录
 
@@ -80,7 +80,7 @@
 | 12 月 7–8 日 | 后端和前端先打通录音、转写回填及题目朗读，再按固定样例复现等待和静音问题。 | [录音与朗读前端](https://github.com/Jiyue0321/gdut-homework4/commit/4e0ceba) · [去除实时回放等待](https://github.com/Jiyue0321/gdut-homework4/commit/3c72d28) |
 | 12 月 9–14 日 | 后端推进会话恢复、批量写入和历史接口，前端依次接入统计、历史列表、访问口令、重连及存储失败提示。 | [会话恢复提交](https://github.com/Jiyue0321/gdut-homework4/commit/242108c) · [前后端联调提交](https://github.com/Jiyue0321/gdut-homework4/commit/678f63a) |
 | 12 月 15–16 日 | 把前端筛选、分页、导出和降级行为变成回归用例，在 CI 中新增浏览器任务，补测存储、文档和报告等失败分支。 | [浏览器 CI 提交](https://github.com/Jiyue0321/gdut-homework4/commit/f18d667) · [失败分支测试](https://github.com/Jiyue0321/gdut-homework4/commit/d89cb01) |
-| 12 月 18 日 | 收尾长语音能力，留存作答、追问、交叉拷问和复盘等界面截图，按“同一份示例材料走完整场面试”的顺序组织发布会素材。 | [长音频提交](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a1) · [Beta 界面与测试截图](beta-screenshots/) |
+| 12 月 18 日 | 收尾长语音能力，留存作答、追问、交叉拷问和复盘等界面截图，按“同一份示例材料走完整场面试”的顺序组织发布会素材。 | [长音频提交](https://github.com/Jiyue0321/gdut-homework4/commit/bb250a1) · [Beta 界面与测试截图](https://github.com/Jiyue0321/gdut-homework4/tree/557035d716d4786a286b7d1209ead98582b687fa/docs/beta-screenshots) |
 
 ### 苏炜康｜后端与部署
 
